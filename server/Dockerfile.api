@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+FROM golang:1.27.3-alpine AS build
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -o /out/neostore ./cmd/neostore
+
+FROM alpine:3.22
+RUN addgroup -S -g 10001 neostore \
+    && adduser -S -D -H -u 10001 -G neostore neostore \
+    && mkdir -p /var/lib/neostore \
+    && chown neostore:neostore /var/lib/neostore
+COPY --from=build /out/neostore /usr/local/bin/neostore
+COPY fixtures/catalogue.json /app/fixtures/catalogue.json
+USER neostore
+EXPOSE 8080
+CMD ["neostore", "serve"]

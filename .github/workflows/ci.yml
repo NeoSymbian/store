@@ -1,0 +1,44 @@
+name: Store CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Go and Testcontainers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: server
+    env:
+      STORE_TEST_MINIO_IMAGE: neostore-ci-minio
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+      - name: Run go vet
+        run: go vet ./...
+      - name: Build the server
+        run: go build -o "$RUNNER_TEMP/neostore" ./cmd/neostore
+      - name: Build the pinned MinIO test image
+        run: docker build --file Dockerfile.minio --tag "$STORE_TEST_MINIO_IMAGE" .
+      - name: Run PostgreSQL and MinIO integration tests
+        run: go test -count=1 ./...

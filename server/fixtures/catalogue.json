@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "developers": [
+    {"id": "sample-studio", "name": "Sample Studio"}
+  ],
+  "categories": [
+    {"slug": "productivity", "name": "Productivity", "kind": "app"},
+    {"slug": "tools", "name": "Tools", "kind": "app"},
+    {"slug": "arcade", "name": "Arcade", "kind": "game"}
+  ],
+  "apps": [
+    {
+      "id": "daymark",
+      "developer_id": "sample-studio",
+      "platform": "neo",
+      "kind": "app",
+      "category": "productivity",
+      "texts": {
+        "en": {
+          "name": "Daymark",
+          "caption": "Daymark",
+          "summary": "A compact daily planner.",
+          "description": "Plan each day with a short list of tasks and reminders."
+        },
+        "hy": {
+          "name": "Օրագիր",
+          "caption": "Օրագիր",
+          "summary": "Օրվա պարզ պլանավորիչ։",
+          "description": "Կազմիր օրվա անելիքների ցանկը։"
+        }
+      }
+    },
+    {
+      "id": "pixel-orbit",
+      "developer_id": "sample-studio",
+      "platform": "s60",
+      "kind": "game",
+      "category": "arcade",
+      "texts": {
+        "en": {
+          "name": "Pixel Orbit",
+          "caption": "Pixel Orbit",
+          "summary": "An arcade game about collecting satellites.",
+          "description": "Pilot a tiny craft around a planet and collect satellites."
+        }
+      }
+    },
+    {
+      "id": "signal-pocket",
+      "developer_id": "sample-studio",
+      "platform": "s60",
+      "kind": "app",
+      "category": "tools",
+      "texts": {
+        "en": {
+          "name": "Signal Pocket",
+          "caption": "Signal Pocket",
+          "summary": "A quick reference for radio measurements.",
+          "description": "Look up common radio units and record signal measurements."
+        }
+      }
+    }
+  ],
+  "collections": [
+    {"slug": "new-for-neosymbian", "name": "New for NeoSymbian", "apps": ["daymark"]},
+    {"slug": "classic-s60", "name": "Classic S60 apps", "apps": ["signal-pocket", "pixel-orbit"]}
+  ],
+  "banners": [
+    {"slug": "daymark", "title": "Plan your day", "app_id": "daymark"},
+    {"slug": "pixel-orbit", "title": "Classic arcade games", "app_id": "pixel-orbit"}
+  ]
+}
