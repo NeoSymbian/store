@@ -54,6 +54,7 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 	webSurface := servePublicHTTPS(origin, assets)
 	mux.Handle("GET /store-assets/store.css", webSurface)
 	mux.Handle("GET /store-assets/upload.js", webSurface)
+	mux.Handle("GET /store-assets/favicon.svg", webSurface)
 	if public {
 		mux.Handle("GET /{$}", webSurface)
 		mux.Handle("GET /apps/{slug}", webSurface)

@@ -63,6 +63,7 @@ func newGitHub(config Config, callback string) (github, error) {
 
 var signInPage = template.Must(template.New("sign-in").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/store-assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/store-assets/store.css"><title>Sign in · NeoSymbian Store</title></head>
 <body><main class="container stack"><p><a href="/">NeoSymbian Store</a></p>
 <section class="panel stack"><h1>Developer sign-in</h1>
