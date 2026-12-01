@@ -1,10 +1,85 @@
 # Store catalogue server
 
-The local server publishes metadata and optional artwork for NeoSymbian and
-classic S60 listings. The three included listings are fictional. The operator
-CLI can publish classic SIS v2 releases, and the API serves their signed
-approval records and downloads. Developer uploads, update checks, ratings
-and GitHub sign-in belong to later phases.
+The server publishes metadata and optional artwork for NeoSymbian and classic
+S60 listings. The three local fixtures are fictional. The operator CLI can
+publish classic SIS v2 releases, and the public API serves their signed
+approval records and downloads. The optional web routes provide the public
+catalogue and the GitHub-authenticated publishing console. Update checks and
+ratings belong to later phases.
+
+## Atlas production
+
+The `prod-nsstore-api` deployment in the `prod-nsstore` namespace uses the
+existing `prod-infra` PostgreSQL and MinIO services, with the `nsstore`
+database and a private bucket. Local Compose supplies Redis for development.
+The production API has no Redis dependency.
+
+The Cloudflare tunnel points `store.neosymbian.org` at `127.0.0.1:8195` on
+Atlas. `/v1/` and `/dl/` support both HTTP and HTTPS. Use HTTPS for `/img/`.
+The initial rollout was deployed directly to k3s. GitHub Actions runs the
+build and Testcontainers checks. [ST1 CI run](https://github.com/NeoSymbian/store/actions/runs/46437480834)
+
+From an operator checkout with Atlas SSH access:
+
+```sh
+ssh -o BatchMode=yes atlas 'kubectl -n prod-nsstore get deploy prod-nsstore-api'
+ssh -o BatchMode=yes atlas 'kubectl -n prod-nsstore exec deploy/prod-nsstore-api -c api -- cat /signing/store.pub'
+curl --fail --silent --show-error https://store.neosymbian.org/v1/index
+```
+
+### Enable the ST2 web surfaces
+
+Use the same Atlas database, private MinIO bucket and Store signing key. Run
+the additive migrations with the new image before the API starts. The phone
+API remains available when the web features are disabled.
+
+| Setting | Purpose |
+| --- | --- |
+| `STORE_WEB_ENABLED=true` | Public catalogue at `/` and app details at `/apps/{slug}`. |
+| `STORE_CONSOLE_ENABLED=true` | Developer and admin tools under `/console/`. |
+| `STORE_WEB_ORIGIN` | Canonical HTTPS origin, `https://store.neosymbian.org` on Atlas. |
+| `STORE_GITHUB_CLIENT_ID`, `STORE_GITHUB_CLIENT_SECRET` | GitHub OAuth app for the console. |
+| `STORE_GITHUB_OWNER_ID` | Sole admin's numeric GitHub user ID. On Atlas use `16066667` (`VachaganGrigoryan`). |
+| `STORE_WEB_EDGE_SECRET` | Random origin authentication value shared by Cloudflare and the console. |
+| `STORE_WEB_TLS_CERT`, `STORE_WEB_TLS_KEY` | Optional certificate and key paths for a direct TLS development server. |
+
+Register the OAuth app with the callback
+`https://store.neosymbian.org/console/auth/github/callback`. Store its config
+in the API-only Atlas Secret `nsstore-console-env`, sourced from an
+operator-owned mode-`0600` env file. In Cloudflare, set a request header
+transform that overwrites `X-Neo-Store-Origin` with `STORE_WEB_EDGE_SECRET`
+for HTTPS requests on the Store hostname to `/console` and `/console/…`.
+Keep the web routes on HTTPS and retain the existing HTTP exception for
+`/v1/` and `/dl/`. Confirm the edge upload limit covers one 64 MiB SIS plus
+form overhead. The console sends each package or artwork file separately.
+
+Enable the catalogue first and recheck the signed API and NeoDebug download.
+Then enable the console and verify sign-in with the owner and a non-owner
+GitHub account. Confirm a direct origin request with only a spoofed
+`X-Forwarded-Proto` cannot reach the console. Disable the feature flags or
+restore the previous image to roll back the web surfaces.
+
+An existing CLI-managed listing becomes editable in the console after an
+operator binds it to a signed-in developer's numeric GitHub ID. Run
+`neostore admin bind-app --app SLUG --github-id ID` with the production
+database and owner settings. The published developer identity stays attached
+to the existing listing. New web listings use their creator's verified
+GitHub identity and go through review before publication.
+
+### ST1 release handoff
+
+NeoDebug 0.1.1 is the sole verified classic release as of 2026-11-30. The
+public index and detached approval verified against the production Store key.
+Two HTTP `206` responses for `bytes=0-262143` and `bytes=262144-1390631`
+reassembled to the original 1,390,632-byte SIS. Its SHA-256 is
+`d5a90db4801600b6f8073cb396620b4d198d13453948be6de500c49afbc40643`.
+[Public release](https://store.neosymbian.org/v1/apps/neodebug)
+
+NeoTube 0.4.0 and NeoMusic 0.4.5 are deferred pending credential or OAuth
+client clearance and bundled-component provenance. Atlas operators can find
+the private ST1 clearance records under
+`/DATA/prod/nsstore/release-evidence/st1-20261130`. The ST1 gate still requires
+three verified listings. ST2's SIS workflow can proceed using test fixtures.
 
 ## Run locally
 
@@ -96,6 +171,16 @@ vendor, version and requested capabilities come from the SIS controller.
 The private permission record must cover the exact binary and its bundled
 components. Identical releases are idempotent. A new release advances the
 numeric version and keeps the same listing, owner, UID and vendor.
+
+Include the final clearance record and public redistribution notices in the
+first import. Reimporting the same release preserves its stored metadata.
+In production, stage a new app as `draft` to check its imported digest and
+detached approval privately. Confirm it is absent from the public index and
+its detail and download paths return `404`. Change the listing to `listed`
+and reimport with the same release metadata to publish it. Verify the public
+index and approval below, then resume a ranged download with `If-Range` and
+the strong ETag from `HEAD /dl/{sha256}`. Reassemble the ranges and compare
+size and SHA-256 with the original SIS.
 
 ## Read API
 

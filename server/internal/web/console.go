@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+
+	"github.com/NeoSymbian/store/server/internal/auth"
+	"github.com/NeoSymbian/store/server/internal/catalog"
+	"github.com/NeoSymbian/store/server/internal/db"
+	"github.com/NeoSymbian/store/server/internal/sis"
+)
+
+type Workflow interface {
+	Mine(ctx context.Context, githubID int64) ([]db.Submission, error)
+	OwnedApps(ctx context.Context, githubID int64) ([]catalog.Summary, error)
+	CreateDraft(ctx context.Context, githubID int64, login, slug string) (int64, error)
+	Get(ctx context.Context, githubID int64, admin bool, id int64) (db.Submission, error)
+	SaveListing(ctx context.Context, githubID, id int64, input db.ListingEdit) error
+	UploadMedia(ctx context.Context, githubID, id int64, slot string, source io.Reader) error
+	RemoveMedia(ctx context.Context, githubID, id int64, slot string) error
+	UploadSIS(ctx context.Context, githubID, id int64, filename string, source io.Reader, input db.SISInput) error
+	OpenMedia(ctx context.Context, githubID int64, admin bool, id int64, slot string) (io.ReadCloser, catalog.Media, error)
+	Submit(ctx context.Context, githubID, id int64) error
+	Revise(ctx context.Context, githubID, id int64) (int64, error)
+	Discard(ctx context.Context, githubID, id int64) error
+	Queue(ctx context.Context) ([]db.Submission, error)
+	Decide(ctx context.Context, adminID int64, adminLogin string, id int64, decision, note string) error
+}
+
+type dashboardPage struct {
+	Apps        []catalog.Summary
+	Submissions []db.Submission
+}
+
+type artworkSlot struct {
+	Name, Label string
+	Media       catalog.Media
+}
+
+type editorPage struct {
+	Submission db.Submission
+	Categories []catalog.Category
+	Artwork    []artworkSlot
+}
+
+type reviewPage struct {
+	Submission db.Submission
+	Artwork    []artworkSlot
+	Package    sis.Package
+	Added      []string
+	Removed    []string
+	AdminView  bool
+}
+
+func (s *Site) RegisterConsole(mux *http.ServeMux, login *auth.Auth) {
+	mux.Handle("GET /console/{$}", login.Require(http.HandlerFunc(s.dashboard)))
+	mux.Handle("POST /console/drafts", login.Require(http.HandlerFunc(s.createDraft)))
+	mux.Handle("GET /console/submissions/{id}", login.Require(http.HandlerFunc(s.submission)))
+	mux.Handle("GET /console/submissions/{id}/release", login.Require(http.HandlerFunc(s.releaseEditor)))
+	mux.Handle("POST /console/submissions/{id}/listing", login.Require(http.HandlerFunc(s.saveListing)))
+	mux.Handle("POST /console/submissions/{id}/media/{slot}", login.Require(http.HandlerFunc(s.uploadMedia)))
+	mux.Handle("POST /console/submissions/{id}/media/{slot}/remove", login.Require(http.HandlerFunc(s.removeMedia)))
+	mux.Handle("POST /console/submissions/{id}/release", login.Require(http.HandlerFunc(s.uploadRelease)))
+	mux.Handle("GET /console/submissions/{id}/media/{slot}", login.Require(http.HandlerFunc(s.previewMedia)))
+	mux.Handle("POST /console/submissions/{id}/submit", login.Require(http.HandlerFunc(s.submit)))
+	mux.Handle("POST /console/submissions/{id}/revise", login.Require(http.HandlerFunc(s.revise)))
+	mux.Handle("POST /console/submissions/{id}/discard", login.Require(http.HandlerFunc(s.discard)))
+	mux.Handle("GET /console/review", login.Admin(http.HandlerFunc(s.queue)))
+	mux.Handle("GET /console/review/{id}", login.Admin(http.HandlerFunc(s.review)))
+	mux.Handle("POST /console/review/{id}", login.Admin(http.HandlerFunc(s.decide)))
+}
+
+func consolePage(r *http.Request, title string, data any) page {
+	actor := auth.Current(r)
+	return page{Title: title, Console: true, CSRF: actor.CSRF, Login: actor.Login, Admin: actor.Admin, Data: data}
+}
+
+func (s *Site) dashboard(w http.ResponseWriter, r *http.Request) {
+	id := auth.Current(r).ID
+	apps, err := s.workflow.OwnedApps(r.Context(), id)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	submissions, err := s.workflow.Mine(r.Context(), id)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	render(w, http.StatusOK, "dashboard", consolePage(r, "My apps", dashboardPage{Apps: apps, Submissions: submissions}))
+}
+
+func (s *Site) createDraft(w http.ResponseWriter, r *http.Request) {
+	actor := auth.Current(r)
+	id, err := s.workflow.CreateDraft(r.Context(), actor.ID, actor.Login, r.PostFormValue("slug"))
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	redirectSubmission(w, r, id)
+}
+
+func redirectSubmission(w http.ResponseWriter, r *http.Request, id int64) {
+	http.Redirect(w, r, "/console/submissions/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+}
+
+func submissionID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		return 0, db.ErrReviewNotFound
+	}
+	return id, nil
+}
+
+func (s *Site) lookup(r *http.Request, review bool) (db.Submission, error) {
+	id, err := submissionID(r)
+	if err != nil {
+		return db.Submission{}, err
+	}
+	return s.workflow.Get(r.Context(), auth.Current(r).ID, review, id)
+}
+
+func (s *Site) submission(w http.ResponseWriter, r *http.Request) {
+	item, err := s.lookup(r, false)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	if item.Status == "draft" {
+		s.renderEditor(w, r, item, http.StatusOK, "")
+		return
+	}
+	render(w, http.StatusOK, "review", consolePage(r, "Submission", describeReview(item, false)))
+}
+
+func (s *Site) renderEditor(w http.ResponseWriter, r *http.Request, item db.Submission, status int, message string) {
+	categories, err := s.catalogue.Categories(r.Context())
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	view := consolePage(r, "Listing editor", editorPage{Submission: item, Categories: categories, Artwork: artwork(item)})
+	view.Error = message
+	render(w, status, "editor", view)
+}
+
+func (s *Site) releaseEditor(w http.ResponseWriter, r *http.Request) {
+	item, err := s.lookup(r, false)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	if item.Status != "draft" {
+		redirectSubmission(w, r, item.ID)
+		return
+	}
+	render(w, http.StatusOK, "release", consolePage(r, "New release", item))
+}
+
+func (s *Site) saveListing(w http.ResponseWriter, r *http.Request) {
+	id, err := submissionID(r)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	input := db.ListingEdit{
+		Name: r.PostFormValue("name"), Summary: r.PostFormValue("summary"), Description: r.PostFormValue("description"),
+		Category: r.PostFormValue("category"), Kind: r.PostFormValue("kind"), Licence: r.PostFormValue("licence"),
+		SourceURL: r.PostFormValue("source"),
+	}
+	err = s.workflow.SaveListing(r.Context(), auth.Current(r).ID, id, input)
+	if errors.Is(err, db.ErrReviewInvalid) {
+		item, readErr := s.lookup(r, false)
+		if readErr == nil {
+			item.Listing = input
+			s.renderEditor(w, r, item, http.StatusBadRequest, reviewMessage(err))
+			return
+		}
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	redirectSubmission(w, r, id)
+}
+
+func (s *Site) removeMedia(w http.ResponseWriter, r *http.Request) {
+	id, err := submissionID(r)
+	if err == nil {
+		err = s.workflow.RemoveMedia(r.Context(), auth.Current(r).ID, id, r.PathValue("slot"))
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	redirectSubmission(w, r, id)
+}
+
+func (s *Site) previewMedia(w http.ResponseWriter, r *http.Request) {
+	id, err := submissionID(r)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	actor := auth.Current(r)
+	file, media, err := s.workflow.OpenMedia(r.Context(), actor.ID, actor.Admin, id, r.PathValue("slot"))
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	defer file.Close()
+	if (media.MIME != "image/png" && media.MIME != "image/jpeg") || media.Size < 1 || media.Size > catalog.MaxImageBytes {
+		consoleError(w, r, errors.New("invalid preview metadata"))
+		return
+	}
+	w.Header().Set("Content-Type", media.MIME)
+	w.Header().Set("Content-Length", strconv.FormatInt(media.Size, 10))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	if r.Method != http.MethodHead {
+		_, _ = io.CopyN(w, file, media.Size)
+	}
+}
+
+func (s *Site) submit(w http.ResponseWriter, r *http.Request) {
+	id, err := submissionID(r)
+	if err == nil {
+		err = s.workflow.Submit(r.Context(), auth.Current(r).ID, id)
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	redirectSubmission(w, r, id)
+}
+
+func (s *Site) revise(w http.ResponseWriter, r *http.Request) {
+	id, err := submissionID(r)
+	if err == nil {
+		id, err = s.workflow.Revise(r.Context(), auth.Current(r).ID, id)
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	redirectSubmission(w, r, id)
+}
+
+func (s *Site) discard(w http.ResponseWriter, r *http.Request) {
+	id, err := submissionID(r)
+	if err == nil {
+		err = s.workflow.Discard(r.Context(), auth.Current(r).ID, id)
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/console/", http.StatusSeeOther)
+}
+
+func (s *Site) queue(w http.ResponseWriter, r *http.Request) {
+	items, err := s.workflow.Queue(r.Context())
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	render(w, http.StatusOK, "queue", consolePage(r, "Review queue", items))
+}
+
+func (s *Site) review(w http.ResponseWriter, r *http.Request) {
+	item, err := s.lookup(r, true)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	render(w, http.StatusOK, "review", consolePage(r, "Submission review", describeReview(item, true)))
+}
+
+func (s *Site) decide(w http.ResponseWriter, r *http.Request) {
+	id, err := submissionID(r)
+	if err == nil {
+		actor := auth.Current(r)
+		err = s.workflow.Decide(r.Context(), actor.ID, actor.Login, id, r.PostFormValue("decision"), r.PostFormValue("note"))
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/console/review", http.StatusSeeOther)
+}
+
+func artwork(item db.Submission) []artworkSlot {
+	slots := []artworkSlot{{Name: "icon", Label: "Icon (512 × 512)"}, {Name: "banner", Label: "Banner (1080 × 480)"}}
+	for position := 1; position <= 8; position++ {
+		slots = append(slots, artworkSlot{Name: fmt.Sprintf("screenshot-%d", position), Label: fmt.Sprintf("Screenshot %d", position)})
+	}
+	for i := range slots {
+		slots[i].Media = item.Media[slots[i].Name]
+	}
+	return slots
+}
+
+func describeReview(item db.Submission, admin bool) reviewPage {
+	report := reviewPage{Submission: item, Artwork: artwork(item), AdminView: admin}
+	if item.Release != nil {
+		_ = json.Unmarshal(item.Release.Metadata, &report.Package)
+		report.Added = difference(item.Release.Capabilities, item.PreviousCapabilities)
+		report.Removed = difference(item.PreviousCapabilities, item.Release.Capabilities)
+	}
+	return report
+}
+
+func difference(left, right []string) []string {
+	var result []string
+	for _, cap := range left {
+		if !slices.Contains(right, cap) {
+			result = append(result, cap)
+		}
+	}
+	return result
+}
+
+func consoleError(w http.ResponseWriter, r *http.Request, err error) {
+	status := reviewStatus(err)
+	if status == http.StatusInternalServerError {
+		slog.Error("Store console request failed", "error", err)
+	}
+	value := consolePage(r, http.StatusText(status), nil)
+	value.Error = reviewMessage(err)
+	render(w, status, "error", value)
+}
+
+func reviewStatus(err error) int {
+	var oversized *http.MaxBytesError
+	switch {
+	case errors.As(err, &oversized):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, db.ErrReviewNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, db.ErrReviewConflict):
+		return http.StatusConflict
+	case errors.Is(err, db.ErrReviewInvalid):
+		return http.StatusBadRequest
+	case errors.Is(err, db.ErrReviewQuota):
+		return http.StatusTooManyRequests
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+func reviewMessage(err error) string {
+	switch reviewStatus(err) {
+	case http.StatusRequestEntityTooLarge:
+		return "The upload is too large."
+	case http.StatusNotFound:
+		return "This submission or attachment is unavailable."
+	case http.StatusConflict:
+		return "The submission is no longer current. Open it again to see the latest status."
+	case http.StatusBadRequest:
+		return err.Error()
+	case http.StatusTooManyRequests:
+		return "The draft or upload limit has been reached. Remove an unused draft and try again."
+	default:
+		return "The Store could not complete this request."
+	}
+}

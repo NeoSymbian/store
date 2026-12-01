@@ -33,6 +33,10 @@ type PreparedRelease struct {
 	Proof        []byte
 }
 
+func (r PreparedRelease) Media() Media {
+	return Media{SHA256: r.SHA256, Size: r.Size, MIME: PackageMIME}
+}
+
 type Release struct {
 	ID           int64    `json:"id"`
 	UID          uint32   `json:"uid"`

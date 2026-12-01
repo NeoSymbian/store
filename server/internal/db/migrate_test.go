@@ -4,43 +4,19 @@ package db
 
 import (
 	"context"
+	"crypto/ed25519"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/NeoSymbian/store/server/internal/catalog"
 	"github.com/jackc/pgx/v5"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 func TestMigratePreservesExistingCatalogue(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires Docker for PostgreSQL")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "postgres:17",
-			ExposedPorts: []string{"5432/tcp"},
-			Env:          map[string]string{"POSTGRES_PASSWORD": "store-test-password"},
-			WaitingFor: wait.ForLog("database system is ready to accept connections").
-				WithOccurrence(2).WithStartupTimeout(90 * time.Second),
-		},
-		Started: true,
-	})
-	testcontainers.CleanupContainer(t, container)
-	if err != nil {
-		t.Fatal(err)
-	}
-	endpoint, err := container.Endpoint(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	database, err := Open(ctx, "postgres://postgres:store-test-password@"+endpoint+"/postgres?sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
+	ctx, database := workflowTestDB(t)
 
 	baseline, err := migrations.ReadFile("migrations/001_catalogue.sql")
 	if err != nil {
@@ -70,6 +46,62 @@ func TestMigratePreservesExistingCatalogue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkMigrationFromST1(t, ctx, database)
+}
+
+func workflowTestDB(t *testing.T) (context.Context, *DB) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("requires Docker for PostgreSQL")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	t.Cleanup(cancel)
+	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image:        "postgres:17",
+			ExposedPorts: []string{"5432/tcp"},
+			Env:          map[string]string{"POSTGRES_PASSWORD": "store-test-password"},
+			WaitingFor: wait.ForLog("database system is ready to accept connections").
+				WithOccurrence(2).WithStartupTimeout(90 * time.Second),
+		},
+		Started: true,
+	})
+	testcontainers.CleanupContainer(t, container)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := container.Endpoint(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	database, err := Open(ctx, "postgres://postgres:store-test-password@"+endpoint+"/postgres?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	return ctx, database
+}
+
+func checkMigrationFromST1(t *testing.T, ctx context.Context, database *DB) {
+	t.Helper()
+	classicSchema, err := migrations.ReadFile("migrations/002_classic_releases.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.pool.Exec(ctx, string(classicSchema)+"\nINSERT INTO schema_migrations (version) VALUES (2);"); err != nil {
+		t.Fatal(err)
+	}
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	packageSHA := strings.Repeat("a", 64)
+	previous := catalog.PreparedRelease{Format: "sis", SHA256: packageSHA, Size: 1024, UID: 0xe0009001,
+		Version: [3]uint32{1, 0, 0}, Vendor: "Original Vendor", Metadata: []byte(`{}`),
+		Proof: []byte("original permission"), Input: catalog.ReleaseInput{Source: "source", Licence: "MIT", ApprovedBy: "operator"}}
+	previousListing := catalog.Listing{ID: "z-old-release", DeveloperID: "old-developer", Platform: "s60", Kind: "app",
+		Category: "old-category", Status: "listed", Texts: map[string]catalog.Text{"en": {Name: "Original release"}}}
+	if err := database.ImportReleases(ctx, catalog.Manifest{Apps: []catalog.Listing{previousListing}}, nil,
+		map[string]catalog.PreparedRelease{previousListing.ID: previous}, key); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if err := database.Migrate(ctx); err != nil {
 			t.Fatal(err)
@@ -80,7 +112,7 @@ func TestMigratePreservesExistingCatalogue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(index) != 1 || index[0].ID != "old-app" || index[0].Name != "Old App" ||
+	if len(index) != 2 || index[0].ID != "old-app" || index[0].Name != "Old App" ||
 		index[0].Summary != "Previously published" || index[0].Icon == nil ||
 		index[0].UID != nil || index[0].Version != nil || index[0].SHA256 != nil {
 		t.Fatalf("existing app changed during upgrade: %+v", index)
@@ -104,8 +136,17 @@ func TestMigratePreservesExistingCatalogue(t *testing.T) {
 	if err != nil || media.Width != 10 || media.Size != 100 {
 		t.Fatalf("existing media changed during upgrade: %+v, %v", media, err)
 	}
+	withRelease, err := database.Detail(ctx, previousListing.ID)
+	if err != nil || len(withRelease.Releases) != 1 {
+		t.Fatalf("existing release changed during upgrade: %+v, %v", withRelease, err)
+	}
+	release := withRelease.Releases[0]
+	if release.SHA256 != packageSHA || release.Code != 1 || release.Version != "1.0.0" ||
+		!ed25519.Verify(key.Public().(ed25519.PublicKey), append([]byte(catalog.ApprovalDomain), release.Approval.Payload...), release.Approval.Signature) {
+		t.Fatalf("existing approval changed during upgrade: %+v", release)
+	}
 	var count int
-	if err := database.pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count); err != nil || count != 2 {
-		t.Fatalf("schema_migrations has %d entries, want 2: %v", count, err)
+	if err := database.pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count); err != nil || count != 4 {
+		t.Fatalf("schema_migrations has %d entries, want 4: %v", count, err)
 	}
 }
