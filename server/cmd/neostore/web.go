@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/NeoSymbian/store/server/internal/api"
+	"github.com/NeoSymbian/store/server/internal/auth"
+	"github.com/NeoSymbian/store/server/internal/blob"
+	"github.com/NeoSymbian/store/server/internal/db"
+	"github.com/NeoSymbian/store/server/internal/web"
+)
+
+func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey) (http.Handler, error) {
+	phone := api.New(repo, images, signingKey)
+	public, err := webEnabled("STORE_WEB_ENABLED")
+	if err != nil {
+		return nil, err
+	}
+	console, err := webEnabled("STORE_CONSOLE_ENABLED")
+	if err != nil {
+		return nil, err
+	}
+	if !public && !console {
+		return phone, nil
+	}
+	origin, err := url.Parse(os.Getenv("STORE_WEB_ORIGIN"))
+	if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
+		origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" {
+		return nil, errors.New("STORE_WEB_ORIGIN must be an HTTPS origin without a path")
+	}
+
+	var workflow web.Workflow
+	if console {
+		workflow = db.NewWorkflow(repo, images, signingKey)
+	}
+	site := web.New(repo, workflow)
+	mux := http.NewServeMux()
+	mux.Handle("/", phone)
+	assets := http.NewServeMux()
+	site.RegisterPublic(assets)
+	webSurface := servePublicHTTPS(origin, assets)
+	mux.Handle("GET /store-assets/store.css", webSurface)
+	mux.Handle("GET /store-assets/upload.js", webSurface)
+	if public {
+		mux.Handle("GET /{$}", webSurface)
+		mux.Handle("GET /apps/{slug}", webSurface)
+	}
+	if console {
+		edgeSecret := os.Getenv("STORE_WEB_EDGE_SECRET")
+		if edgeSecret == "" && os.Getenv("STORE_WEB_TLS_CERT") == "" {
+			return nil, errors.New("console requires STORE_WEB_EDGE_SECRET or direct TLS")
+		}
+		owner, err := githubOwner()
+		if err != nil {
+			return nil, err
+		}
+		login, err := auth.New(auth.Config{
+			Origin:       origin.String(),
+			ClientID:     os.Getenv("STORE_GITHUB_CLIENT_ID"),
+			ClientSecret: os.Getenv("STORE_GITHUB_CLIENT_SECRET"),
+			EdgeSecret:   edgeSecret,
+			OwnerID:      owner,
+		}, repo)
+		if err != nil {
+			return nil, err
+		}
+		consoleRoutes := http.NewServeMux()
+		consoleRoutes.HandleFunc("GET /console", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/console/", http.StatusSeeOther)
+		})
+		login.Register(consoleRoutes)
+		site.RegisterConsole(consoleRoutes, login)
+		protected := login.Guard(consoleRoutes)
+		mux.Handle("/console", protected)
+		mux.Handle("/console/", protected)
+	}
+	return mux, nil
+}
+
+func servePublicHTTPS(origin *url.URL, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The public pages carry no privileges. Their transport scheme is set
+		// by Cloudflare or direct TLS; the console has its own origin guard.
+		if !strings.EqualFold(r.Host, origin.Host) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" {
+			target := *origin
+			target.Path, target.RawPath, target.RawQuery = r.URL.Path, r.URL.RawPath, r.URL.RawQuery
+			http.Redirect(w, r, target.String(), http.StatusPermanentRedirect)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func webEnabled(name string) (bool, error) {
+	switch os.Getenv(name) {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%s must be true or false", name)
+	}
+}
+
+func githubOwner() (int64, error) {
+	owner, err := strconv.ParseInt(os.Getenv("STORE_GITHUB_OWNER_ID"), 10, 64)
+	if err != nil || owner <= 0 {
+		return 0, errors.New("STORE_GITHUB_OWNER_ID must be a positive numeric GitHub user ID")
+	}
+	return owner, nil
+}
+
+func maintainReviewStaging(ctx context.Context, workflow *db.Workflow) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			sweepCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			err := workflow.Prune(sweepCtx)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				slog.Warn("Store review staging cleanup failed", "error", err)
+			}
+		}
+	}
+}
+
+func bindApp(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("bind-app", flag.ContinueOnError)
+	slug := flags.String("app", "", "existing listing slug")
+	id := flags.Int64("github-id", 0, "verified developer's numeric GitHub ID")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *slug == "" || *id <= 0 || flags.NArg() != 0 {
+		return errors.New("usage: neostore admin bind-app --app SLUG --github-id ID")
+	}
+	owner, err := githubOwner()
+	if err != nil {
+		return err
+	}
+	repo, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer repo.Close()
+	return db.NewWorkflow(repo, nil, nil).BindApp(ctx, owner, *id, *slug)
+}

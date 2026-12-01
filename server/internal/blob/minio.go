@@ -76,3 +76,26 @@ func (s *Store) OpenPackage(ctx context.Context, sha string) (io.ReadSeekCloser,
 	}
 	return object, info.Size, nil
 }
+
+// PutStaged stores a review attachment under its private staging key.
+func (s *Store) PutStaged(ctx context.Context, objectKey string, media catalog.Media, reader io.Reader) error {
+	_, err := s.client.PutObject(ctx, s.bucket, objectKey, reader, media.Size, minio.PutObjectOptions{
+		ContentType: media.MIME,
+	})
+	return err
+}
+
+// PromoteStaged copies original bytes into the existing content-addressed
+// namespace. Public reads still require a committed catalogue reference.
+func (s *Store) PromoteStaged(ctx context.Context, objectKey string, media catalog.Media) error {
+	_, err := s.client.CopyObject(ctx,
+		minio.CopyDestOptions{Bucket: s.bucket, Object: media.SHA256},
+		minio.CopySrcOptions{Bucket: s.bucket, Object: objectKey},
+	)
+	return err
+}
+
+// RemoveStaged reclaims a private review attachment after checking references.
+func (s *Store) RemoveStaged(ctx context.Context, objectKey string) error {
+	return s.client.RemoveObject(ctx, s.bucket, objectKey, minio.RemoveObjectOptions{})
+}

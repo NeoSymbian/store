@@ -18,13 +18,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/NeoSymbian/store/server/internal/api"
 	"github.com/NeoSymbian/store/server/internal/blob"
 	"github.com/NeoSymbian/store/server/internal/catalog"
 	"github.com/NeoSymbian/store/server/internal/db"
 )
 
-const usage = "usage: neostore {serve | migrate | admin keygen --out PATH | admin import --file PATH}"
+const usage = "usage: neostore {serve | migrate | admin keygen --out PATH | admin import --file PATH | admin bind-app --app SLUG --github-id ID}"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -60,6 +59,8 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return importCatalogue(ctx, path)
+	case len(args) >= 2 && args[0] == "admin" && args[1] == "bind-app":
+		return bindApp(ctx, args[2:])
 	default:
 		return errors.New(usage)
 	}
@@ -170,17 +171,32 @@ func serve(ctx context.Context) error {
 	if address == "" {
 		address = "127.0.0.1:8080"
 	}
+	handler, err := storeHandler(repo, images, signingKey)
+	if err != nil {
+		return err
+	}
+	cert, key := os.Getenv("STORE_WEB_TLS_CERT"), os.Getenv("STORE_WEB_TLS_KEY")
+	if (cert == "") != (key == "") {
+		return errors.New("STORE_WEB_TLS_CERT and STORE_WEB_TLS_KEY must be configured together")
+	}
 	server := &http.Server{
 		Addr:              address,
-		Handler:           api.New(repo, images, signingKey),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
+	if os.Getenv("STORE_CONSOLE_ENABLED") == "true" {
+		go maintainReviewStaging(ctx, db.NewWorkflow(repo, images, signingKey))
+	}
 	done := make(chan error, 1)
 	go func() {
 		log.Printf("serving catalogue on %s", address)
+		if cert != "" {
+			done <- server.ListenAndServeTLS(cert, key)
+			return
+		}
 		done <- server.ListenAndServe()
 	}()
 	select {

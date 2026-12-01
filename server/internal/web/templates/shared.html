@@ -1,0 +1,40 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · NeoSymbian Store</title>
+  <link rel="stylesheet" href="/store-assets/store.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="masthead">
+  <div class="container nav">
+    <a class="brand" href="/">NeoSymbian <span>Store</span></a>
+    <nav aria-label="Store navigation">
+    {{if .Login}}
+      <a href="/console/">My apps</a>
+      {{if .Admin}}<a href="/console/review">Review queue</a>{{end}}
+      <form method="post" action="/console/logout">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button class="text-button">Sign out <span class="nav-user">@{{.Login}}</span></button>
+      </form>
+    {{else if .Console}}
+      <a href="/console/">Developer console</a>
+    {{end}}
+    </nav>
+  </div>
+</header>
+<main class="container stack main" id="main">
+{{end}}
+{{define "foot"}}</main></body></html>{{end}}
+{{define "status"}}
+<span class="status">{{if eq . "changes_requested"}}Changes requested{{else if eq . "draft"}}Draft{{else if eq . "pending"}}In review{{else if eq . "approved"}}Approved{{else if eq . "rejected"}}Rejected{{else}}{{.}}{{end}}</span>
+{{end}}
+{{define "error"}}
+{{template "head" .}}
+<h1>{{.Title}}</h1>
+<p>{{.Error}}</p>
+<p>{{if .Login}}<a href="/console/">Back to My apps</a>{{else}}<a href="/">Back to catalogue</a>{{end}}</p>
+{{template "foot" .}}
+{{end}}

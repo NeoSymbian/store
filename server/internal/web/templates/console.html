@@ -1,0 +1,219 @@
+{{define "dashboard"}}
+{{template "head" .}}
+<h1>My apps</h1>
+<section class="panel stack">
+  <h2>New listing or update</h2>
+  <form class="row form-row" method="post" action="/console/drafts">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label><span>Listing slug</span><input required name="slug" maxlength="64" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="example-app" aria-describedby="slug-help"></label>
+    <button class="button">Create draft</button>
+  </form>
+  <p class="muted" id="slug-help">Use lowercase letters, digits, and hyphens. Enter one of your existing slugs to draft an update.</p>
+</section>
+<section class="panel stack">
+  <h2>Published apps</h2>
+  {{range .Data.Apps}}<article class="row release-row"><div><a href="/apps/{{.ID}}">{{.Name}}</a><p class="muted">{{.ID}}{{if .Version}} · {{.Version}}{{end}}</p></div>
+    <form method="post" action="/console/drafts">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <input type="hidden" name="slug" value="{{.ID}}">
+      <button class="button secondary">Draft update</button>
+    </form>
+  </article>{{else}}<p class="muted">You have no published apps.</p>{{end}}
+</section>
+<section class="panel stack">
+  <h2>Submissions</h2>
+  {{range .Data.Submissions}}<article class="row release-row">
+    <div>
+      <a href="/console/submissions/{{.ID}}">{{if .Listing.Name}}{{.Listing.Name}}{{else}}{{.Slug}}{{end}}</a>
+      <p class="muted">{{.Slug}} · {{if .HasRelease}}SIS release{{else}}Listing{{end}}</p>
+    </div>
+    {{template "status" .Status}}
+  </article>{{else}}<p class="muted">You have no submissions.</p>{{end}}
+</section>
+{{template "foot" .}}
+{{end}}
+
+{{define "editor"}}
+{{template "head" .}}
+<p><a href="/console/">My apps</a></p>
+<div class="row"><h1>Listing editor</h1>{{template "status" .Data.Submission.Status}}</div>
+<p class="muted digest">{{.Data.Submission.Slug}}</p>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{$id := .Data.Submission.ID}}
+{{$entry := .Data.Submission.Listing}}
+<form class="panel stack" method="post" action="/console/submissions/{{$id}}/listing">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label><span>Title</span><input required name="name" maxlength="30" value="{{$entry.Name}}"></label>
+  <label><span>Short description</span><input name="summary" maxlength="80" value="{{$entry.Summary}}"></label>
+  <label><span>Full description</span><textarea name="description" rows="7" maxlength="16000">{{$entry.Description}}</textarea></label>
+  <div class="fields">
+    <label><span>Type</span><select name="kind"><option value="app" {{if ne $entry.Kind "game"}}selected{{end}}>App</option><option value="game" {{if eq $entry.Kind "game"}}selected{{end}}>Game</option></select></label>
+    <label><span>Category</span><select name="category" required><option value="">Choose a category</option>
+      {{range .Data.Categories}}<option value="{{.Slug}}" {{if eq $entry.Category .Slug}}selected{{end}}>{{.Name}} ({{.Kind}})</option>{{end}}
+    </select></label>
+    <label><span>Licence</span><input name="licence" value="{{$entry.Licence}}" maxlength="256"></label>
+    <label><span>Source URL</span><input type="url" name="source" value="{{$entry.SourceURL}}" maxlength="2048"></label>
+  </div>
+  <div><button class="button">Save listing</button></div>
+</form>
+<details class="panel stack artwork">
+  <summary>Artwork</summary>
+  <p class="muted">Upload or remove each PNG or JPEG separately. A new listing with screenshots needs two to eight.</p>
+  <noscript>Enable JavaScript to upload artwork from this page.</noscript>
+  <ul class="artwork-grid">
+  {{range .Data.Artwork}}
+    <li class="stack">
+      {{if .Media.SHA256}}<img src="/console/submissions/{{$id}}/media/{{.Name}}" alt="{{.Label}} preview" loading="lazy">{{end}}
+      <form class="stack" method="post" enctype="multipart/form-data" action="/console/submissions/{{$id}}/media/{{.Name}}" data-upload data-csrf="{{$.CSRF}}">
+        <label><span>{{.Label}}</span><input required type="file" name="file" accept="image/png,image/jpeg"></label>
+        <button class="button secondary">{{if .Media.SHA256}}Replace{{else}}Upload{{end}}</button>
+        <p class="error upload-error" role="alert" hidden></p>
+      </form>
+      {{if .Media.SHA256}}
+      <form method="post" action="/console/submissions/{{$id}}/media/{{.Name}}/remove">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <button class="text-button">Remove {{.Label}}</button>
+      </form>
+      {{end}}
+    </li>
+  {{end}}
+  </ul>
+</details>
+<section class="panel stack">
+  <h2>Release and review</h2>
+  {{if .Data.Submission.Release}}
+  <p>Package staged. The package digest and proof will be included in the review.</p>
+  <a href="/console/submissions/{{$id}}/release">View or replace package</a>
+  {{else}}
+  <p>{{if .Data.Submission.BaseListed}}You can submit a listing-only update or attach a new release.{{else}}Attach a SIS package before submitting this listing.{{end}}</p>
+  <a href="/console/submissions/{{$id}}/release">New release</a>
+  {{end}}
+  <div class="row">
+    <form method="post" action="/console/submissions/{{$id}}/discard">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="text-button">Discard draft</button>
+    </form>
+    <form method="post" action="/console/submissions/{{$id}}/submit">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="button" {{if not (or .Data.Submission.BaseListed .Data.Submission.Release)}}disabled{{end}}>Submit for review</button>
+    </form>
+  </div>
+</section>
+<script defer src="/store-assets/upload.js"></script>
+{{template "foot" .}}
+{{end}}
+
+{{define "release"}}
+{{template "head" .}}
+<p><a href="/console/submissions/{{.Data.ID}}">Back to listing editor</a></p>
+<h1>New release</h1>
+<p class="muted digest">{{.Data.Slug}}</p>
+<noscript>Enable JavaScript to upload a SIS package from this page.</noscript>
+{{if .Data.Release}}
+<section class="panel stack">
+  <h2>Staged package</h2>
+  <p>{{printf "%d.%d.%d" (index .Data.Release.Version 0) (index .Data.Release.Version 1) (index .Data.Release.Version 2)}} · {{size .Data.Release.Size}}</p>
+  <code class="digest">{{.Data.Release.SHA256}}</code>
+</section>
+{{end}}
+{{$release := .Data.Release}}
+<form class="panel stack" method="post" enctype="multipart/form-data" action="/console/submissions/{{.Data.ID}}/release" data-upload data-csrf="{{.CSRF}}" data-return="/console/submissions/{{.Data.ID}}">
+  <label><span>Build provenance</span><input required name="source" maxlength="2048" value="{{with $release}}{{.Input.Source}}{{end}}" aria-describedby="source-help"></label>
+  <p class="muted" id="source-help">Identify the source and build that produced this exact package.</p>
+  <label><span>Release licence</span><input required name="licence" maxlength="256" value="{{with $release}}{{.Input.Licence}}{{end}}"></label>
+  <label><span>Public release notes and notices</span><textarea name="notes" rows="6">{{with $release}}{{.Input.Notes}}{{end}}</textarea></label>
+  <label><span>Private redistribution proof</span><textarea required name="proof" rows="6" aria-describedby="proof-help">{{with $release}}{{printf "%s" .Proof}}{{end}}</textarea></label>
+  <p class="muted" id="proof-help">Paste the permission or licence evidence covering these exact bytes and bundled components. Only you and the reviewer can see it.</p>
+  <label><span>SIS package (up to 64 MiB)</span><input required type="file" name="file" accept=".sis,.sisx"></label>
+  <div><button class="button">Stage package</button></div>
+  <p class="error upload-error" role="alert" hidden></p>
+</form>
+<script defer src="/store-assets/upload.js"></script>
+{{template "foot" .}}
+{{end}}
+
+{{define "queue"}}
+{{template "head" .}}
+<h1>Review queue</h1>
+<div class="panel stack">
+{{range .Data}}
+  <article class="row release-row">
+    <div><h2><a href="/console/review/{{.ID}}">{{.Listing.Name}}</a></h2><p class="muted">{{.Slug}} · @{{.OwnerLogin}}{{if .HasRelease}} · SIS release{{else}} · Listing edit{{end}}</p></div>
+    {{template "status" .Status}}
+  </article>
+{{else}}
+  <p class="muted">There are no submissions waiting for review.</p>
+{{end}}
+</div>
+{{template "foot" .}}
+{{end}}
+
+{{define "review"}}
+{{template "head" .}}
+{{$review := .Data}}
+{{$item := .Data.Submission}}
+<p>{{if .Data.AdminView}}<a href="/console/review">Review queue</a>{{else}}<a href="/console/">My apps</a>{{end}}</p>
+<div class="row"><h1>{{if $item.Listing.Name}}{{$item.Listing.Name}}{{else}}{{$item.Slug}}{{end}}</h1>{{template "status" $item.Status}}</div>
+<p class="muted digest">{{$item.Slug}} · @{{$item.OwnerLogin}}</p>
+{{if $item.ReviewNote}}<section class="panel stack"><h2>Review note</h2><p class="prose">{{$item.ReviewNote}}</p></section>{{end}}
+<section class="panel stack">
+  <h2>Proposed listing</h2>
+  <p>{{$item.Listing.Summary}}</p>
+  {{if $item.Listing.Description}}<p class="prose">{{$item.Listing.Description}}</p>{{end}}
+  <dl class="facts"><dt>Category</dt><dd>{{$item.Listing.Category}}</dd><dt>Type</dt><dd>{{$item.Listing.Kind}}</dd>
+  {{if $item.Listing.Licence}}<dt>Licence</dt><dd>{{$item.Listing.Licence}}</dd>{{end}}
+  {{if $item.Listing.SourceURL}}<dt>Source</dt><dd><a href="{{$item.Listing.SourceURL}}" rel="noreferrer">{{$item.Listing.SourceURL}}</a></dd>{{end}}</dl>
+  <ul class="screenshots">
+  {{range .Data.Artwork}}{{if .Media.SHA256}}<li><img src="/console/submissions/{{$item.ID}}/media/{{.Name}}" alt="{{.Label}} preview" loading="lazy"></li>{{end}}{{end}}
+  </ul>
+</section>
+{{with $item.Release}}
+<section class="panel stack">
+  <h2>Extracted SIS metadata</h2>
+  <dl class="facts">
+    {{if $review.Package.Name}}<dt>Package name</dt><dd>{{$review.Package.Name}}</dd>{{end}}
+    <dt>Version</dt><dd>{{printf "%d.%d.%d" (index .Version 0) (index .Version 1) (index .Version 2)}}</dd>
+    <dt>UID</dt><dd>{{printf "0x%08X" .UID}}</dd>
+    <dt>Vendor</dt><dd>{{.Vendor}}</dd>
+    <dt>Format</dt><dd>{{.Format}} · {{size .Size}}</dd>
+    {{if $review.Package.InstallType}}<dt>Install type</dt><dd>{{$review.Package.InstallType}}</dd>{{end}}
+    {{if $review.Package.Signer}}<dt>Legacy signer</dt><dd>{{$review.Package.Signer.Subject}} (informational)</dd>{{end}}
+    <dt>SHA-256</dt><dd><code class="digest">{{.SHA256}}</code></dd>
+  </dl>
+  <div class="fields">
+    <div><h3>Requested capabilities</h3><ul>{{range .Capabilities}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></div>
+    <div><h3>Added</h3><ul>{{range $review.Added}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></div>
+    <div><h3>Removed</h3><ul>{{range $review.Removed}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></div>
+  </div>
+  <p class="muted">Store approval grants no system capabilities.</p>
+</section>
+<section class="panel stack">
+  <h2>Redistribution</h2>
+  <dl class="facts">
+    <dt>Provenance</dt><dd>{{.Input.Source}}</dd>
+    <dt>Release licence</dt><dd>{{.Input.Licence}}</dd>
+  </dl>
+  {{if .Input.Notes}}<details><summary>Public release notes and notices</summary><p class="prose">{{.Input.Notes}}</p></details>{{end}}
+  <details><summary>Private redistribution proof</summary><p class="prose">{{printf "%s" .Proof}}</p></details>
+</section>
+{{end}}
+{{if and .Data.AdminView (eq $item.Status "pending")}}
+<form class="panel stack" method="post" action="/console/review/{{$item.ID}}">
+  <h2>Decision</h2>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label><span>Review note</span><textarea name="note" rows="4" maxlength="8000" aria-describedby="review-note-help"></textarea></label>
+  <p id="review-note-help" class="muted">A note is required when requesting changes, rejecting, or approving your own submission.</p>
+  <div class="row decisions">
+    <button name="decision" value="approve" class="button">Approve</button>
+    <button name="decision" value="changes" class="button secondary">Ask for changes</button>
+    <button name="decision" value="reject" class="button secondary">Reject</button>
+  </div>
+</form>
+{{else if and (not .Data.AdminView) (or (eq $item.Status "changes_requested") (eq $item.Status "rejected"))}}
+<form method="post" action="/console/submissions/{{$item.ID}}/revise">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <button class="button">Create revised draft</button>
+</form>
+{{end}}
+{{template "foot" .}}
+{{end}}

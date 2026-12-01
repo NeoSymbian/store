@@ -277,6 +277,7 @@ func TestCatalogueStack(t *testing.T) {
 		t.Fatal("featured-only import changed the published index")
 	}
 	checkClassicRelease(t, ctx, repo, blobs, client, server.URL, privateKey)
+	checkWebPublication(t, ctx, repo, blobs, privateKey)
 }
 
 // Use the real catalogue bucket for readiness, then send writes to a bucket
@@ -310,7 +311,9 @@ func request(t *testing.T, client *http.Client, url string, header http.Header, 
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 	check(t, err)
-	req.Header = header.Clone()
+	if header != nil {
+		req.Header = header.Clone()
+	}
 	resp, err := client.Do(req)
 	check(t, err)
 	defer resp.Body.Close()

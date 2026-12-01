@@ -27,12 +27,8 @@ func (d *DB) ImportReleases(ctx context.Context, m catalog.Manifest, media map[s
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", importLock); err != nil {
 			return fmt.Errorf("lock catalogue import: %w", err)
 		}
-		for _, item := range media {
-			if _, err := tx.Exec(ctx, `INSERT INTO blobs (sha256, mime, size, width, height)
-				VALUES ($1, $2, $3, $4, $5) ON CONFLICT (sha256) DO NOTHING`,
-				item.SHA256, item.MIME, item.Size, item.Width, item.Height); err != nil {
-				return fmt.Errorf("record media %q: %w", item.SHA256, err)
-			}
+		if err := recordMedia(ctx, tx, media); err != nil {
+			return err
 		}
 		for _, item := range m.Developers {
 			if _, err := tx.Exec(ctx, `INSERT INTO developers (id, name) VALUES ($1, $2)
@@ -81,6 +77,17 @@ func (d *DB) ImportReleases(ctx context.Context, m catalog.Manifest, media map[s
 		}
 		return nil
 	})
+}
+
+func recordMedia(ctx context.Context, tx pgx.Tx, media map[string]catalog.Media) error {
+	for _, item := range media {
+		if _, err := tx.Exec(ctx, `INSERT INTO blobs (sha256, mime, size, width, height)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (sha256) DO NOTHING`,
+			item.SHA256, item.MIME, item.Size, item.Width, item.Height); err != nil {
+			return fmt.Errorf("record media %q: %w", item.SHA256, err)
+		}
+	}
+	return nil
 }
 
 func importApp(ctx context.Context, tx pgx.Tx, app catalog.Listing, media map[string]catalog.Media, publishingRelease bool) error {

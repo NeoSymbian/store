@@ -3,8 +3,9 @@
 The server publishes metadata and optional artwork for NeoSymbian and classic
 S60 listings. The three local fixtures are fictional. The operator CLI can
 publish classic SIS v2 releases, and the public API serves their signed
-approval records and downloads. Developer uploads, update checks, ratings
-and GitHub sign-in belong to later phases.
+approval records and downloads. The optional web routes provide the public
+catalogue and the GitHub-authenticated publishing console. Update checks and
+ratings belong to later phases.
 
 ## Atlas production
 
@@ -25,6 +26,45 @@ ssh -o BatchMode=yes atlas 'kubectl -n prod-nsstore get deploy prod-nsstore-api'
 ssh -o BatchMode=yes atlas 'kubectl -n prod-nsstore exec deploy/prod-nsstore-api -c api -- cat /signing/store.pub'
 curl --fail --silent --show-error https://store.neosymbian.org/v1/index
 ```
+
+### Enable the ST2 web surfaces
+
+Use the same Atlas database, private MinIO bucket and Store signing key. Run
+the additive migrations with the new image before the API starts. The phone
+API remains available when the web features are disabled.
+
+| Setting | Purpose |
+| --- | --- |
+| `STORE_WEB_ENABLED=true` | Public catalogue at `/` and app details at `/apps/{slug}`. |
+| `STORE_CONSOLE_ENABLED=true` | Developer and admin tools under `/console/`. |
+| `STORE_WEB_ORIGIN` | Canonical HTTPS origin, `https://store.neosymbian.org` on Atlas. |
+| `STORE_GITHUB_CLIENT_ID`, `STORE_GITHUB_CLIENT_SECRET` | GitHub OAuth app for the console. |
+| `STORE_GITHUB_OWNER_ID` | Sole admin's numeric GitHub user ID. On Atlas use `16066667` (`VachaganGrigoryan`). |
+| `STORE_WEB_EDGE_SECRET` | Random origin authentication value shared by Cloudflare and the console. |
+| `STORE_WEB_TLS_CERT`, `STORE_WEB_TLS_KEY` | Optional certificate and key paths for a direct TLS development server. |
+
+Register the OAuth app with the callback
+`https://store.neosymbian.org/console/auth/github/callback`. Store its config
+in the API-only Atlas Secret `nsstore-console-env`, sourced from an
+operator-owned mode-`0600` env file. In Cloudflare, set a request header
+transform that overwrites `X-Neo-Store-Origin` with `STORE_WEB_EDGE_SECRET`
+for HTTPS requests on the Store hostname to `/console` and `/console/…`.
+Keep the web routes on HTTPS and retain the existing HTTP exception for
+`/v1/` and `/dl/`. Confirm the edge upload limit covers one 64 MiB SIS plus
+form overhead. The console sends each package or artwork file separately.
+
+Enable the catalogue first and recheck the signed API and NeoDebug download.
+Then enable the console and verify sign-in with the owner and a non-owner
+GitHub account. Confirm a direct origin request with only a spoofed
+`X-Forwarded-Proto` cannot reach the console. Disable the feature flags or
+restore the previous image to roll back the web surfaces.
+
+An existing CLI-managed listing becomes editable in the console after an
+operator binds it to a signed-in developer's numeric GitHub ID. Run
+`neostore admin bind-app --app SLUG --github-id ID` with the production
+database and owner settings. The published developer identity stays attached
+to the existing listing. New web listings use their creator's verified
+GitHub identity and go through review before publication.
 
 ### ST1 release handoff
 

@@ -1,0 +1,105 @@
+{{define "browse"}}
+{{template "head" .}}
+<section class="intro stack">
+  <h1>App catalogue</h1>
+  <form class="filters" method="get" action="/" aria-label="Filter catalogue">
+    <label><span>Search</span><input type="search" name="q" placeholder="Search apps and games" value="{{.Data.Query}}" maxlength="512"></label>
+    <label><span>Type</span>
+      <select name="kind">
+        <option value="">All types</option>
+        <option value="app" {{if eq .Data.Kind "app"}}selected{{end}}>Apps</option>
+        <option value="game" {{if eq .Data.Kind "game"}}selected{{end}}>Games</option>
+      </select>
+    </label>
+    <label><span>Category</span>
+      <select name="cat">
+        <option value="">All categories</option>
+        {{$selected := .Data.Category}}
+        {{range .Data.Categories}}<option value="{{.Slug}}" {{if eq $selected .Slug}}selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    <button class="button">Search</button>
+  </form>
+</section>
+{{if .Data.Results}}
+<ul class="catalogue-grid">
+  {{range .Data.Results}}
+  <li>
+    <a class="app-card" href="/apps/{{.ID}}">
+      {{if .Icon}}<img class="app-icon" src="/img/{{.Icon}}?w=96" alt="" width="48" height="48" loading="lazy">{{end}}
+      <div class="card-text">
+        <h2>{{.Name}}</h2>
+        <p>{{.Summary}}</p>
+        <p class="muted metadata">{{if eq .Kind "game"}}Game{{else}}App{{end}}{{if eq .Platform "s60"}} · Classic S60{{end}}{{if .Version}} · {{.Version}}{{end}}</p>
+      </div>
+    </a>
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<section class="panel empty">
+  <p>{{if or .Data.Query .Data.Kind .Data.Category}}No apps match these filters.{{else}}No apps are listed yet.{{end}}</p>
+  {{if or .Data.Query .Data.Kind .Data.Category}}<a href="/">Clear filters</a>{{end}}
+</section>
+{{end}}
+{{if or .Data.Previous .Data.Next}}
+<nav class="row pager" aria-label="Catalogue pages">
+  {{if .Data.Previous}}<a class="button secondary" href="{{.Data.Previous}}" rel="prev">Previous page</a>{{end}}
+  {{if .Data.Next}}<a class="button secondary" href="{{.Data.Next}}" rel="next">Next page</a>{{end}}
+</nav>
+{{end}}
+{{template "foot" .}}
+{{end}}
+
+{{define "detail"}}
+{{template "head" .}}
+<p><a href="/">All apps and games</a></p>
+{{with .Data.App}}
+  {{if .Banner}}<img class="banner" src="/img/{{.Banner}}?w=1080" width="1080" height="480" alt="">{{end}}
+  <section class="app-header {{if .Icon}}has-icon{{end}}">
+    {{if .Icon}}<img class="app-icon" src="/img/{{.Icon}}?w=128" alt="" width="64" height="64">{{end}}
+    <div class="stack">
+      <h1>{{.Name}}</h1>
+      <p>{{.Summary}}</p>
+      <p class="muted">By {{.Developer.Name}}{{if eq .Platform "s60"}} · Classic S60{{end}}</p>
+    </div>
+    {{if .Releases}}{{with index .Releases 0}}
+      <a class="button" href="{{.Download}}">Download {{.Version}}</a>
+    {{end}}{{end}}
+  </section>
+  {{if .Screenshots}}
+  <section class="stack">
+    <h2>Screenshots</h2>
+    <ul class="screenshots">
+    {{range $index, $shot := .Screenshots}}
+      <li><a href="/img/{{$shot.SHA256}}"><img src="/img/{{$shot.SHA256}}?w=380" alt="Screenshot {{printf "%d" (screenNumber $index)}}" loading="lazy" width="{{$shot.Width}}" height="{{$shot.Height}}"></a></li>
+    {{end}}
+    </ul>
+  </section>
+  {{end}}
+  {{end}}
+  {{if or .Data.Text.Description .Data.App.Licence .Data.App.SourceURL}}
+  <section class="panel stack">
+    <h2>About</h2>
+    {{if .Data.Text.Description}}<p class="prose">{{.Data.Text.Description}}</p>{{end}}
+    {{if .Data.App.Licence}}<p>Licence <span class="muted">{{.Data.App.Licence}}</span></p>{{end}}
+    {{if .Data.App.SourceURL}}<p><a href="{{.Data.App.SourceURL}}" rel="noreferrer">Source project</a></p>{{end}}
+  </section>
+  {{end}}
+  <section class="panel stack">
+    <h2>Releases</h2>
+    {{range .Data.App.Releases}}
+    <article class="release-row stack">
+      <div class="row">
+        <div><h3>{{.Version}}</h3><p class="muted">{{.Format}} · {{size .Size}}</p></div>
+        <a href="{{.Download}}">Download {{.Version}}</a>
+      </div>
+      {{if .Notes}}<details><summary>Release notes and notices</summary><p class="prose">{{.Notes}}</p></details>{{end}}
+      <details><summary>Package SHA-256</summary><code class="digest">{{.SHA256}}</code></details>
+    </article>
+    {{else}}
+    <p class="muted">This listing has no downloadable release.</p>
+    {{end}}
+  </section>
+{{template "foot" .}}
+{{end}}

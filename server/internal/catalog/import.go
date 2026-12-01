@@ -165,35 +165,54 @@ func stageRelease(ctx context.Context, root *os.Root, storage ImageStore, input 
 	if !info.Mode().IsRegular() || info.Size() > sis.MaxPackage {
 		return PreparedRelease{}, fmt.Errorf("package must be a regular file of at most %d bytes", sis.MaxPackage)
 	}
+	var prepared PreparedRelease
+	err = WithPreparedSIS(source, input.Package, func(release PreparedRelease, reader io.Reader) error {
+		prepared = release
+		if err := storage.Put(ctx, release.Media(), reader); err != nil {
+			return fmt.Errorf("store package: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return PreparedRelease{}, err
+	}
+	prepared.Input = input
+	prepared.Proof = proof
+	return prepared, nil
+}
+
+// WithPreparedSIS validates and hashes the original bounded stream. The
+// callback consumes the original bytes before the temporary file is removed.
+func WithPreparedSIS(source io.Reader, filename string, consume func(PreparedRelease, io.Reader) error) error {
+	format := strings.ToLower(filepath.Ext(filename))
+	if format != ".sis" && format != ".sisx" {
+		return errors.New("release package must have a .sis or .sisx extension")
+	}
 	staged, err := os.CreateTemp("", "neostore-sis-*")
 	if err != nil {
-		return PreparedRelease{}, fmt.Errorf("stage package: %w", err)
+		return fmt.Errorf("stage package: %w", err)
 	}
 	defer os.Remove(staged.Name())
 	defer staged.Close()
 	hash := sha256.New()
 	size, err := io.Copy(io.MultiWriter(staged, hash), io.LimitReader(source, sis.MaxPackage+1))
 	if err != nil {
-		return PreparedRelease{}, fmt.Errorf("stage package: %w", err)
+		return fmt.Errorf("read package: %w", err)
 	}
 	pkg, err := sis.Read(staged, size)
 	if err != nil {
-		return PreparedRelease{}, err
+		return err
 	}
 	if pkg.InstallType != "SA" {
-		return PreparedRelease{}, fmt.Errorf("unsupported SIS install type %s: a full application package is required", pkg.InstallType)
+		return fmt.Errorf("unsupported SIS install type %s: a full application package is required", pkg.InstallType)
 	}
 	metadata, err := json.Marshal(pkg)
 	if err != nil {
-		return PreparedRelease{}, err
+		return err
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
-	object := Media{SHA256: digest, Size: size, MIME: PackageMIME}
-	if err := storage.Put(ctx, object, io.NewSectionReader(staged, 0, size)); err != nil {
-		return PreparedRelease{}, fmt.Errorf("store package: %w", err)
-	}
-	return PreparedRelease{
-		Format:       strings.ToLower(filepath.Ext(input.Package))[1:],
+	return consume(PreparedRelease{
+		Format:       format[1:],
 		SHA256:       digest,
 		Size:         size,
 		UID:          pkg.UID,
@@ -201,10 +220,19 @@ func stageRelease(ctx context.Context, root *os.Root, storage ImageStore, input 
 		Vendor:       pkg.Vendor,
 		Metadata:     metadata,
 		Capabilities: pkg.RequestedCapabilities,
-		Input:        input,
-		Proof:        proof,
-	}, nil
+	}, io.NewSectionReader(staged, 0, size))
 }
+
+// InspectArtwork checks a bounded PNG or JPEG and returns its original digest.
+func InspectArtwork(data []byte) (Media, error) {
+	if len(data) > MaxImageBytes {
+		return Media{}, errors.New("artwork exceeds the size limit")
+	}
+	return inspectImage(data)
+}
+
+// ValidateListing applies the existing import rules to a console candidate.
+func ValidateListing(listing Listing) error { return listing.validate() }
 
 func readLocalFile(root *os.Root, path string, limit int64) ([]byte, error) {
 	file, err := root.Open(path)
