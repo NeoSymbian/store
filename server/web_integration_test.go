@@ -9,6 +9,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -70,6 +72,7 @@ func checkWebPublication(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 	client := server.Client()
 	developerClient := workflowClient(t, ctx, repo, server, developer, "fixture-developer")
 	ownerClient := workflowClient(t, ctx, repo, server, owner, "fixture-owner")
+	otherClient := workflowClient(t, ctx, repo, server, 1956, "other-developer")
 	public := key.Public().(ed25519.PublicKey)
 	const uid uint32 = 0xe0009014
 	original := classicFixture(uid, 1)
@@ -88,6 +91,15 @@ func checkWebPublication(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 		"name": {"Web Publication"}, "summary": {"Searchable fixture upload"}, "description": {"An integration test listing"},
 		"category": {"tools"}, "kind": {"app"}, "licence": {"LicenseRef-Test"},
 	}, 303)
+	art := fixtureIcon(t, developerClient, server.URL, draft+"/media/icon", developerCSRF)
+	artURL := fmt.Sprintf("%s/img/%x", server.URL, sha256.Sum256(art))
+	previewURL := server.URL + draft + "/media/icon"
+	request(t, client, artURL, nil, 404)
+	request(t, otherClient, previewURL, nil, 404)
+	_, preview := request(t, developerClient, previewURL, nil, 200)
+	if !bytes.Equal(preview, art) {
+		t.Fatal("private preview differs from the staged icon")
+	}
 	postFixtureSIS(t, developerClient, server.URL, draft+"/release", developerCSRF, original, proof)
 	postForm(t, developerClient, server.URL, draft+"/submit", developerCSRF, nil, 303)
 	_, before := signedIndex(t, client, server.URL, nil, public)
@@ -96,6 +108,7 @@ func checkWebPublication(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 	}
 	request(t, client, server.URL+"/apps/"+slug, nil, 404)
 	request(t, client, server.URL+"/dl/"+digest, nil, 404)
+	request(t, client, artURL, nil, 404)
 	_, review := request(t, ownerClient, server.URL+"/console/review/"+tail, nil, 200)
 	if !bytes.Contains(review, proof) || !bytes.Contains(review, []byte(digest)) {
 		t.Fatal("owner review did not show the proof and extracted digest")
@@ -106,6 +119,7 @@ func checkWebPublication(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 	if !bytes.Contains(index, []byte(digest)) {
 		t.Fatalf("approved package missing from signed index: %s", index)
 	}
+	request(t, client, artURL, nil, 200)
 	_, rendered := request(t, client, server.URL+"/apps/"+slug, nil, 200)
 	if !bytes.Contains(rendered, []byte(digest)) || bytes.Contains(rendered, proof) {
 		t.Fatalf("unexpected public HTML: %s", rendered)
@@ -138,6 +152,20 @@ func checkWebPublication(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 	}
 	request(t, client, server.URL+"/dl/"+rejectedDigest, nil, 404)
 	request(t, client, downloadURL, nil, 200)
+}
+
+func fixtureIcon(t *testing.T, client *http.Client, origin, path, csrf string) []byte {
+	t.Helper()
+	var body, imageBytes bytes.Buffer
+	check(t, png.Encode(&imageBytes, image.NewNRGBA(image.Rect(0, 0, 512, 512))))
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", "fixture.png")
+	check(t, err)
+	_, err = part.Write(imageBytes.Bytes())
+	check(t, err)
+	check(t, form.Close())
+	workflowPost(t, client, origin, path, form.FormDataContentType(), csrf, &body, 204)
+	return imageBytes.Bytes()
 }
 
 var hiddenCSRF = regexp.MustCompile(`name="csrf" value="([^"\s]+)"`)
