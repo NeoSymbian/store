@@ -60,7 +60,7 @@
     {{if .Icon}}<img class="app-icon" src="/img/{{.Icon}}?w=128" alt="" width="64" height="64">{{end}}
     <div class="stack">
       <h1>{{.Name}}</h1>
-      <p>{{.Summary}}</p>
+      {{if .Summary.Summary}}<p>{{.Summary.Summary}}</p>{{end}}
       <p class="muted">By {{.Developer.Name}}{{if eq .Platform "s60"}} · Classic S60{{end}}</p>
     </div>
     {{if .Releases}}{{with index .Releases 0}}

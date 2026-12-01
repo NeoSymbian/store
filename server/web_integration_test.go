@@ -62,6 +62,9 @@ func checkWebPublication(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 	login.Register(console)
 	site.RegisterConsole(console, login)
 	mux.Handle("/console/", login.Guard(console))
+	// Allow an ordinary form to finish quickly while proving a SIS upload
+	// can take longer than the server's normal request read timeout.
+	server.Config.ReadTimeout = 500 * time.Millisecond
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	client := server.Client()
@@ -171,7 +174,20 @@ func postFixtureSIS(t *testing.T, client *http.Client, origin, path, csrf string
 	_, err = part.Write(pkg)
 	check(t, err)
 	check(t, form.Close())
-	workflowPost(t, client, origin, path, form.FormDataContentType(), csrf, &body, 204)
+	workflowPost(t, client, origin, path, form.FormDataContentType(), csrf, &slowFixtureBody{Reader: &body}, 204)
+}
+
+type slowFixtureBody struct {
+	io.Reader
+	started bool
+}
+
+func (b *slowFixtureBody) Read(dst []byte) (int, error) {
+	if !b.started {
+		b.started = true
+		time.Sleep(750 * time.Millisecond)
+	}
+	return b.Reader.Read(dst)
 }
 
 func workflowPost(t *testing.T, client *http.Client, origin, path, kind, csrf string, body io.Reader, status int) string {

@@ -78,7 +78,7 @@ func TestDetailRendersApprovedReleaseAndEscapesText(t *testing.T) {
 	const packagePath = "/dl/d5a90db4801600b6f8073cb396620b4d198d13453948be6de500c49afbc40643"
 	repo := &fakeCatalogue{
 		detail: catalog.Detail{
-			Summary:     catalog.Summary{ID: "neodebug", Name: "NeoDebug", Platform: "s60"},
+			Summary:     catalog.Summary{ID: "neodebug", Name: "NeoDebug", Summary: "Crash & device diagnostics", Platform: "s60"},
 			Developer:   catalog.Developer{Name: "NeoSymbian"},
 			Texts:       map[string]catalog.Text{"en": {Description: "<script>ignored</script>"}, "hy": {Description: "other locale"}},
 			SourceURL:   "https://github.com/NeoSymbian/store",
@@ -93,6 +93,7 @@ func TestDetailRendersApprovedReleaseAndEscapesText(t *testing.T) {
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Security-Policy") == "" ||
 		!strings.Contains(body, packagePath) || !strings.Contains(body, "Allowed notices") ||
+		!strings.Contains(body, "<p>Crash &amp; device diagnostics</p>") ||
 		!strings.Contains(body, "Screenshot 1") || !strings.Contains(body, "&lt;script&gt;ignored&lt;/script&gt;") ||
 		strings.Contains(body, "<script>ignored") || strings.Contains(body, "other locale") {
 		t.Fatalf("unexpected app detail (status %d): %s", rec.Code, body)

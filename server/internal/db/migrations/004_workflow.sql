@@ -1,5 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 
+-- The web editor needs an initial category for both kinds of submission.
+INSERT INTO categories (id, name, kind) VALUES ('tools', 'Tools', 'app'), ('arcade', 'Arcade', 'game')
+ON CONFLICT (id) DO NOTHING;
+
 CREATE TABLE st2_app_owners (
     app_id text PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE,
     developer_id text NOT NULL REFERENCES developers(id),
