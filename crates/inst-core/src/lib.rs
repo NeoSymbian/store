@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 pub mod approval;
 pub mod e32hdr;
 pub mod fs;
+mod npksrc;
 mod plan;
 mod record;
 pub mod rom;
@@ -23,6 +24,7 @@ pub use approval::{
     APPROVALS, Approval, check_record, find_approval, sha256, verify_approval, verify_index,
 };
 pub use fs::{Fs, MemFs};
+pub use npksrc::{NpkSource, SYSTEM_KEYS};
 pub use plan::{Copy, Plan, Problem, SystemUpdate, plan, plan_system};
 pub use record::{Record, list, read_record, sid_file, sid_present};
 pub use rom::{ROM_STUBS, RomStub, rom_stub, rom_stubs};
