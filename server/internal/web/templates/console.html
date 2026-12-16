@@ -204,8 +204,6 @@
 {{$release := $item.Release}}
 <form class="panel stack" method="post" enctype="multipart/form-data" action="/console/submissions/{{$item.ID}}/release" data-upload data-csrf="{{.CSRF}}" data-return="/console/submissions/{{$item.ID}}/release">
   <h2>{{if $release}}Replace the package{{else}}Package{{end}}</h2>
-  <label><span>Package (.npk, .sis or .sisx, up to 64 MiB)</span><input required type="file" name="file" accept=".sis,.sisx,.npk" aria-describedby="package-help"></label>
-  <p class="hint" id="package-help">An .npk must be signed with one of <a href="/console/keys">your registered keys</a> and use your reserved UIDs.</p>
   <label><span>What’s new</span><textarea name="notes" rows="4">{{with $release}}{{.Input.Notes}}{{end}}</textarea></label>
   <div class="fields">
     <label><span>Build provenance</span><input required name="source" maxlength="2048" value="{{with $release}}{{.Input.Source}}{{end}}" aria-describedby="source-help"><span class="hint" id="source-help">The source and build that produced these exact bytes.</span></label>
@@ -213,6 +211,9 @@
   </div>
   <label><span>Private redistribution proof</span><textarea name="proof" rows="4" aria-describedby="proof-help">{{with $release}}{{printf "%s" .Proof}}{{end}}</textarea></label>
   <p class="hint" id="proof-help">Required for classic SIS packages: the permission or licence evidence covering these bytes and bundled components. Only you and the reviewer see it.</p>
+  {{/* The server streams the upload: the text fields must come before the file. */}}
+  <label><span>Package (.npk, .sis or .sisx, up to 64 MiB)</span><input required type="file" name="file" accept=".sis,.sisx,.npk" aria-describedby="package-help"></label>
+  <p class="hint" id="package-help">An .npk must be signed with one of <a href="/console/keys">your registered keys</a> and use your reserved UIDs.</p>
   <div class="actions"><button class="button secondary">Save draft</button></div>
   <p class="error upload-error" role="alert" hidden></p>
 </form>

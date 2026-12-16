@@ -369,3 +369,16 @@ func TestSISLanguageNames(t *testing.T) {
 		t.Fatalf("sisLangs = %q", got)
 	}
 }
+
+// The server streams a release upload and needs every text field before the file (upload.go).
+func TestReleaseFormSendsFieldsBeforeTheFile(t *testing.T) {
+	rec := httptest.NewRecorder()
+	render(rec, http.StatusOK, "release", page{Console: true, Data: describeReview(db.Submission{ID: 3, Slug: "x"}, false)})
+	body := rec.Body.String()
+	file := strings.Index(body, `name="file"`)
+	for _, field := range []string{`name="notes"`, `name="source"`, `name="licence"`, `name="proof"`} {
+		if at := strings.Index(body, field); at < 0 || file < at {
+			t.Errorf("%s must come before the package input", field)
+		}
+	}
+}
