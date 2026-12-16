@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "store-core"
+description = "NEOSTORE's model: the catalogue JSON, the offline index cache, search and filters, updates, the install flow (NeoStore ST7)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# the index's X-Neo-Sig check (approval::verify_index) and the capability names (NS07)
+inst-core = { path = "../inst-core" }
+inst-ipc = { path = "../inst-ipc" }

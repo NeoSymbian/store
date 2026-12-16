@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "storeget-ipc"
+description = "storeget-ipc 1.0: STOREGET's IPC contract (NeoStore ST7, NS14)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]

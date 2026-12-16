@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use crate::fs::Fs;
-use crate::{Error, Kind, Result, hex, unhex};
+use crate::{Error, Kind, Result, e32hdr, hex, unhex};
 
 pub(crate) const PACKAGES: &str = "C:\\private\\e0009002\\packages\\";
 
@@ -36,6 +36,9 @@ pub struct Record {
     pub runs: Vec<(String, u32)>,
     /// FileNull entries: files the app makes, deleted on uninstall.
     pub nulls: Vec<String>,
+    /// The store's detached approval record ([`crate::Approval::record`], one line), kept so a side-load of the same
+    /// bytes is still a store install (NS16).
+    pub approval: Option<String>,
 }
 
 impl Record {
@@ -70,6 +73,9 @@ impl Record {
         for p in &self.nulls {
             let _ = writeln!(t, "null={p}");
         }
+        if let Some(a) = &self.approval {
+            let _ = writeln!(t, "approval={}", a.replace(['\n', '\r'], " "));
+        }
         t
     }
 
@@ -89,6 +95,7 @@ impl Record {
             files: Vec::new(),
             runs: Vec::new(),
             nulls: Vec::new(),
+            approval: None,
         };
         for line in text.lines() {
             line.split_once('=')
@@ -140,6 +147,7 @@ fn field(r: &mut Record, k: &str, v: &str) -> Option<()> {
                 .push((p.to_string(), u32::try_from(hexnum(f)?).ok()?));
         }
         "null" => r.nulls.push(v.to_string()),
+        "approval" => r.approval = Some(v.to_string()),
         _ => {}
     }
     Some(())
@@ -186,15 +194,40 @@ pub fn list(fs: &mut dyn Fs) -> Result<Vec<Record>> {
     Ok(out)
 }
 
+/// SISREG's `IsSidPresent`: an installed package has an EXE with this SID.
+pub fn sid_present(fs: &mut dyn Fs, sid: u32) -> Result<bool> {
+    Ok(list(fs)?.iter().any(|r| r.sids.contains(&sid)))
+}
+
+/// SISREG's `SidToFileName`: the installed EXE with this SID, on `drive` if given (b'A'..=b'Z').
+// shortcut: reads the candidate EXEs whole for their headers (records keep no SID per file); add `sid=<sid> <path>`
+// to the record if AppArc's scans get slow
+pub fn sid_file(fs: &mut dyn Fs, sid: u32, drive: Option<u8>) -> Result<Option<String>> {
+    for r in list(fs)?.into_iter().filter(|r| r.sids.contains(&sid)) {
+        for (path, _) in &r.files {
+            let low = path.to_ascii_lowercase();
+            let exe = low.get(1..).is_some_and(|p| p.starts_with(":\\sys\\bin\\"))
+                && low.ends_with(".exe");
+            if !exe || drive.is_some_and(|d| !path.as_bytes()[0].eq_ignore_ascii_case(&d)) {
+                continue;
+            }
+            let h = fs.read(path).ok().and_then(|d| e32hdr::parse(&d));
+            if h.is_some_and(|h| h.is_exe() && h.sid == sid) {
+                return Ok(Some(path.clone()));
+            }
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fs::MemFs;
     use alloc::vec;
 
-    #[test]
-    fn round_trip_and_list() {
-        let r = Record {
+    pub(crate) fn record() -> Record {
+        Record {
             uid: 0xE100_0001,
             name: "X-plore\nPro".into(),
             vendor: "Lonely Cat".into(),
@@ -209,7 +242,13 @@ mod tests {
             files: vec![("E:\\sys\\bin\\x.exe".into(), [9; 20])],
             runs: vec![("E:\\sys\\bin\\x.exe".into(), 4)],
             nulls: vec!["C:\\private\\e1000001\\x.ini".into()],
-        };
+            approval: Some(r#"{"payload":"eyJ9","signature":"AA=="}"#.into()),
+        }
+    }
+
+    #[test]
+    fn round_trip_and_list() {
+        let r = record();
         let back = Record::parse(&r.to_text()).unwrap();
         assert_eq!(
             back,
@@ -232,5 +271,39 @@ mod tests {
         );
         assert_eq!(read_record(&mut fs, 5), Err(Error::NotFound));
         assert_eq!(Record::parse("uid=zz\n"), Err(Error::Corrupt));
+    }
+
+    #[test]
+    fn sids_to_files() {
+        let exe = |sid| e32hdr::image(e32hdr::UID1_EXE, sid, 0, 0);
+        let mut fs = MemFs::new();
+        let r = Record {
+            sids: vec![0xE100_0001, 0xE100_0002],
+            files: vec![
+                ("E:\\resource\\apps\\a.exe".into(), [0; 20]),
+                ("E:\\sys\\bin\\a.dll".into(), [0; 20]),
+                ("E:\\sys\\bin\\a.exe".into(), [0; 20]),
+                ("E:\\sys\\bin\\b.EXE".into(), [0; 20]),
+            ],
+            ..record()
+        };
+        fs.put("E:\\resource\\apps\\a.exe", &exe(0xE100_0002));
+        fs.put("E:\\sys\\bin\\a.dll", &exe(0xE100_0002));
+        fs.put("E:\\sys\\bin\\a.exe", &exe(0xE100_0001));
+        fs.put("E:\\sys\\bin\\b.EXE", &exe(0xE100_0002));
+        assert_eq!(sid_present(&mut fs, 0xE100_0002), Ok(false));
+        fs.put(&Record::path(r.uid), r.to_text().as_bytes());
+        assert_eq!(sid_present(&mut fs, 0xE100_0002), Ok(true));
+        assert_eq!(sid_present(&mut fs, 0xE100_0003), Ok(false));
+        assert_eq!(
+            sid_file(&mut fs, 0xE100_0002, None),
+            Ok(Some("E:\\sys\\bin\\b.EXE".into()))
+        );
+        assert_eq!(
+            sid_file(&mut fs, 0xE100_0001, Some(b'e')),
+            Ok(Some("E:\\sys\\bin\\a.exe".into()))
+        );
+        assert_eq!(sid_file(&mut fs, 0xE100_0001, Some(b'C')), Ok(None));
+        assert_eq!(sid_file(&mut fs, 0xE100_0003, None), Ok(None));
     }
 }

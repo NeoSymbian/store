@@ -38,6 +38,8 @@ pub struct Plan {
     pub drive: u8,
     /// Installed with the store's approval.
     pub store: bool,
+    /// The store's approval record, kept in the package record (NS16).
+    pub approval: Option<String>,
     /// The capabilities the package's EXEs and DLLs may have: granted user ones + approved system ones.
     pub caps: u64,
     pub copies: Vec<Copy>,
@@ -210,6 +212,7 @@ pub fn plan(
         meta,
         drive,
         store: approval.is_some(),
+        approval: approval.map(|a| a.record.clone()),
         copies: Vec::new(),
         hash_files: Vec::new(),
         runs: Vec::new(),
@@ -282,7 +285,10 @@ pub fn plan(
             if h.is_exe() {
                 if let Some(&owner) = sid_owners.get(&h.sid) {
                     problems.push(Problem::SidTaken { sid: h.sid, owner });
-                } else if ROM_SIDS.contains(&h.sid) || (approval.is_none() && h.sid < 0x8000_0000) {
+                } else if approval.is_none() && (ROM_SIDS.contains(&h.sid) || h.sid < 0x8000_0000) {
+                    // reserved for side-loads only: a store-approved package (reviewed, signed by the store key)
+                    // may use NeoSymbian's block, e.g. NeoDebug's 0xE0008A67; a SID an installed package owns is
+                    // refused above either way
                     problems.push(Problem::SidReserved(h.sid));
                 }
                 p.sids.push(h.sid);
@@ -448,7 +454,22 @@ pub(crate) mod tests {
             app_id: "a".into(),
             uid: 0,
             system_caps: caps,
+            record: "{}".into(),
         }
+    }
+
+    #[test]
+    fn reserved_sids_are_for_side_loads() {
+        let mut fs = crate::MemFs::new();
+        let mut a = pkg(
+            0xE000_8A68,
+            1,
+            &[("!:\\sys\\bin\\d.exe", Op::Install, exe(0xE000_8A67, 0))],
+        );
+        let pl = plan(&mut a, &mut fs, b'C', 0, None, false).unwrap();
+        assert_eq!(pl.problems, [Problem::SidReserved(0xE000_8A67)]);
+        let pl = plan(&mut a, &mut fs, b'C', 0, Some(&approval(0)), false).unwrap();
+        assert_eq!(pl.problems, []);
     }
 
     #[test]

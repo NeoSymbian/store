@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# GPL-3.0 because it links Slint under GPL-3.0 (NeoSymbian decision 2026-11-06), like neoui's apps.
+[package]
+name = "store-ui"
+description = "NEOSTORE's screens in Slint (no_std): the catalogue tabs, the app page, the install sheets, Installed apps, Updates, Settings"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+slint = { workspace = true }
+# the rows and pages are made from store-core's model here, for the app and the snapshot tests alike
+store-core = { workspace = true }
+
+[build-dependencies]
+# the neoui kit (@neoui/kit.slint): theme, fonts, glyphs and components
+neoui-kit = { workspace = true }
+# which characters NeoSans has (the glyphs baked for run-time text)
+ttf-parser = "0.25"
+
+[dev-dependencies]
+png = { workspace = true }

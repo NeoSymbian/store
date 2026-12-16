@@ -19,10 +19,10 @@ use e32::rt::{self, Either};
 use e32::server::{self, Message, Server, Service};
 use e32::{dprintln, fs};
 use efs::Efs;
-use inst_core::{Error, Recovery, Source};
+use inst_core::{Approval, Error, Recovery, Source};
 use inst_ipc::{flag, op, phase};
 use neoui_proto::ipc::AppEvent;
-use sissrc::{PhoneEnv, SisSource};
+use sissrc::SisSource;
 
 const KERR_NOT_SUPPORTED: i32 = -5;
 const KERR_ARGUMENT: i32 = -6;
@@ -44,37 +44,40 @@ struct Inst {
 }
 
 impl Inst {
-    fn source(&mut self, path: &str) -> Result<SisSource, Error> {
-        let lower = path.to_ascii_lowercase();
-        if !(lower.ends_with(".sis") || lower.ends_with(".sisx")) {
-            // shortcut: SIS only until ST5 adds .npk
-            return Err(Error::Source(KERR_NOT_SUPPORTED));
-        }
+    /// The package in `language` (its index + 1, 0 = the phone's), its sha256 and the store's approval of it.
+    fn source(
+        &mut self,
+        path: &str,
+        language: usize,
+    ) -> Result<(SisSource, [u8; 32], Option<Approval>), Error> {
         let data = inst_core::fs::Fs::read(&mut self.fs, path)?;
         if data.len() > PACKAGE_MAX {
             return Err(Error::Source(-4)); // KErrNoMemory
+        }
+        // by content, not name: STOREGET's downloads are `<sha256>.pkg`
+        // shortcut: SIS only until ST5 adds .npk
+        if data.get(..4) != Some(&sis::SIS_UID1.to_le_bytes()[..]) {
+            return Err(Error::Source(KERR_NOT_SUPPORTED));
         }
         let installed: Vec<_> = inst_core::list(&mut self.fs)?
             .iter()
             .map(|r| (r.uid, r.version))
             .collect();
-        SisSource::new(
-            data,
-            &PhoneEnv {
-                installed: &installed,
-            },
-        )
+        let sha = inst_core::sha256(&data);
+        let src = SisSource::new(data, &installed, language)?;
+        let approval = inst_core::find_approval(&mut self.fs, src.meta().uid, &sha);
+        Ok((src, sha, approval))
     }
 
     /// VERIFY's `key=value` summary: what it is, what it needs, and why it can't install.
     fn verify(&mut self, path: &str) -> Result<String, Error> {
-        let mut src = self.source(path)?;
+        let (mut src, sha, approval) = self.source(path, 0)?;
         let p = inst_core::plan(
             &mut src,
             &mut self.fs,
             b'C',
             inst_core::USER_CAPS,
-            None,
+            approval.as_ref(),
             false,
         )?;
         let m = src.meta();
@@ -98,6 +101,21 @@ impl Inst {
             .collect::<Vec<_>>()
             .join(",");
         out += &format!("caps={caps}\n");
+        let languages: Vec<String> = src.languages.iter().map(|l| format!("{l}")).collect();
+        out += &format!(
+            "signer={}\nsha256={}\nsize={}\nlanguages={}\n",
+            if approval.is_some() {
+                "store"
+            } else {
+                "sideload"
+            },
+            inst_core::hex(&sha),
+            src.size(),
+            languages.join(",")
+        );
+        for (index, _) in &p.texts {
+            out += &format!("text={}\n", inst_core::text_line(&src.read(*index)?));
+        }
         for problem in &p.problems {
             out += &format!("problem={problem}\n");
         }
@@ -105,16 +123,24 @@ impl Inst {
     }
 
     fn install(&mut self, path: &str, drive: u8, granted: u64, flags: u32) -> Result<(), Error> {
-        if flags & flag::ALLOW_SIDELOAD == 0 {
-            // shortcut: no store approval argument until ST7, so every install is a side-load
+        let language = (flags >> flag::LANGUAGE_SHIFT & 0xFF) as usize;
+        let (mut src, _, approval) = self.source(path, language)?;
+        if approval.is_none() && flags & flag::ALLOW_SIDELOAD == 0 {
+            dprintln!("neoinst: {}: no store approval", path);
             return Err(Error::Signature);
         }
-        let mut src = self.source(path)?;
-        let plan = inst_core::plan(&mut src, &mut self.fs, drive, granted, None, false)?;
+        let plan = inst_core::plan(
+            &mut src,
+            &mut self.fs,
+            drive,
+            granted,
+            approval.as_ref(),
+            false,
+        )?;
         for problem in &plan.problems {
             dprintln!("neoinst: {}: {}", path, problem);
         }
-        // shortcut: FileText notes aren't shown and FileRun EXEs aren't started (ST7 shows them)
+        // shortcut: FileRun EXEs aren't started (FileText notes are VERIFY's `text=`; the caller shows them)
         let rec = inst_core::apply(&plan, &mut src, &mut self.fs, &mut |_, _| {})?;
         dprintln!(
             "neoinst: installed {:08x} {} on {}:",

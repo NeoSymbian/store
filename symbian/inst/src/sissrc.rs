@@ -8,9 +8,11 @@ use inst_core::{Error, Install, Item, Kind, Meta, Op, Result, Source};
 use sis::{FileOp, InstallType, Package, Resolved, ResolvedFile};
 
 /// What the SIS conditions may ask about this phone.
-pub struct PhoneEnv<'r> {
+struct PhoneEnv<'r> {
     /// Installed packages (uid, version), from NEOINST's records.
-    pub installed: &'r [(u32, (u16, u16, u32))],
+    installed: &'r [(u32, (u16, u16, u32))],
+    /// The install language's Symbian code.
+    language: u32,
 }
 
 /// English: the shell's other languages (hy, ru) have no S60 translations.
@@ -18,7 +20,7 @@ const ENGLISH: u32 = 1;
 
 impl sis::Env for PhoneEnv<'_> {
     fn language(&self) -> u32 {
-        ENGLISH
+        self.language
     }
     // shortcut: no HAL attributes (machine UID, screen size) for conditions yet; they read as 0, as a failed HAL::Get
     fn hal(&self, _attr: u32) -> Option<i32> {
@@ -42,6 +44,8 @@ impl sis::Env for PhoneEnv<'_> {
 pub struct SisSource {
     data: Vec<u8>,
     meta: Meta,
+    /// The package's language codes, in package order (VERIFY's `languages=`).
+    pub languages: Vec<u32>,
     items: Vec<Item>,
     files: Vec<ResolvedFile>,
 }
@@ -59,15 +63,30 @@ fn flatten(r: &Resolved<'_>, files: &mut Vec<ResolvedFile>) {
 }
 
 impl SisSource {
-    pub fn new(data: Vec<u8>, env: &PhoneEnv<'_>) -> Result<Self> {
-        let (meta, files) = {
+    /// The package file's size in bytes (VERIFY's `size=`).
+    pub fn size(&self) -> usize {
+        self.data.len()
+    }
+
+    /// `installed`: (uid, version) of the installed packages. `choice`: the install language, its index in the
+    /// package's languages + 1; 0 = the phone's (English, else the package's first).
+    pub fn new(data: Vec<u8>, installed: &[(u32, (u16, u16, u32))], choice: usize) -> Result<Self> {
+        let (meta, languages, files) = {
             let p = Package::parse(&data).map_err(bad)?;
             let info = p.info();
-            let lang = info
-                .languages
-                .iter()
-                .position(|l| *l == ENGLISH)
-                .unwrap_or(0);
+            let lang = match choice {
+                0 => info
+                    .languages
+                    .iter()
+                    .position(|l| *l == ENGLISH)
+                    .unwrap_or(0),
+                n if n <= info.languages.len() => n - 1,
+                _ => return Err(Error::Source(-6)), // KErrArgument
+            };
+            let env = PhoneEnv {
+                installed,
+                language: info.languages.get(lang).copied().unwrap_or(ENGLISH),
+            };
             let pick = |v: &Vec<String>| v.get(lang).or(v.first()).cloned().unwrap_or_default();
             let install = match info.install_type {
                 InstallType::Application => Install::New,
@@ -88,8 +107,8 @@ impl SisSource {
                 kind: Kind::Sis,
             };
             let mut files = Vec::new();
-            flatten(&p.resolve(env).map_err(bad)?, &mut files);
-            (meta, files)
+            flatten(&p.resolve(&env).map_err(bad)?, &mut files);
+            (meta, info.languages.clone(), files)
         };
         let items = files
             .iter()
@@ -109,6 +128,7 @@ impl SisSource {
         Ok(Self {
             data,
             meta,
+            languages,
             items,
             files,
         })

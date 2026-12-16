@@ -13,9 +13,11 @@ pub const SID: u32 = 0xE000_9002;
 /// The opcodes (`RMessage2::Function`).
 pub mod op {
     /// 0: package path (desc8, UTF-8). 1: reply buffer (desc8): the package summary as `key=value` lines
-    /// (`uid`, `name`, `vendor`, `version`, `kind` sis|npk, `caps`, `signer` store|sideload|none, `size`, and one
-    /// `problem=` line per reason it can't be installed). Completes with the summary's length, or `KErrOverflow`
-    /// (-9) with nothing written when the buffer is too small; retry with a bigger one.
+    /// (`uid`, `name`, `vendor`, `version`, `kind` sis|npk, `caps`, `signer` store|sideload (store: a valid store
+    /// approval record was found for these bytes), `sha256` (hex), `languages` (the package's Symbian language codes,
+    /// comma-separated, in package order), one `text=` line per FileText note in the phone's language (its newlines
+    /// written as `\n`), and one `problem=` line per reason it can't be installed). Completes with the summary's
+    /// length, or `KErrOverflow` (-9) with nothing written when the buffer is too small; retry with a bigger one.
     pub const VERIFY: i32 = 1;
     /// 0: package path. 1: drive letter (int, b'C' or b'E'). 2: granted capabilities (int, a TCapabilitySet bit
     /// mask the user agreed to). 3: flags (int, [`super::flag`]). Completes with a job id (> 0) or an error.
@@ -34,8 +36,12 @@ pub mod op {
 
 /// INSTALL flags.
 pub mod flag {
-    /// Install even without the store's signature (a side-load): user capabilities only (NS07).
+    /// Install even without the store's approval (a side-load): user capabilities only (NS07). Without it INSTALL
+    /// needs a valid approval record for the package's sha256 (else `KErrPermissionDenied`, -46); with it a valid
+    /// record still makes it a store install.
     pub const ALLOW_SIDELOAD: u32 = 1;
+    /// Bits 8-15: the install language, its index in VERIFY's `languages=` + 1; 0 = the phone's language.
+    pub const LANGUAGE_SHIFT: u32 = 8;
 }
 
 /// WATCH phases.

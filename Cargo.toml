@@ -1,13 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
-# The host workspace of the phone side of NeoStore (docs apps/store.md): the package readers and the installer's model,
-# no_std + alloc, tested on the host. The EXEs are the separate symbian/ workspace (ARMv8, nightly build-std); the Go
+# The host workspace of the phone side of NeoStore (docs apps/store.md): the package readers, the installer's and the
+# store app's models (no_std + alloc, Apache-2.0) and the store app's Slint screens (store-ui, GPL-3.0: it links Slint),
+# tested on the host. The EXEs are the separate symbian/ workspace (ARMv8, nightly build-std); the Go
 # server is server/.
 [workspace]
 resolver = "3"
-members = ["crates/sis", "crates/inst-core", "crates/inst-ipc"]
+members = ["crates/sis", "crates/inst-core", "crates/inst-ipc", "crates/storeget-ipc", "crates/store-core", "crates/store-ui"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 
+
+[workspace.dependencies]
+store-core = { path = "crates/store-core" }
+# NeoSymbian/neoui: the kit (@neoui/kit.slint) as a build helper; the same rev as symbian/
+neoui-kit = { git = "https://github.com/NeoSymbian/neoui", rev = "4c931cd7cc42d6696e49476b6559b370b6acd5d2" }
+# the same Slint as neoui (one copy in the ROM, no_std)
+slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "unsafe-single-threaded", "libm", "renderer-software"] }
+png = "=0.18.1"

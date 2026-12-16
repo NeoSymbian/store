@@ -18,10 +18,12 @@ mod plan;
 mod record;
 mod txn;
 
-pub use approval::{Approval, verify_approval, verify_index};
+pub use approval::{
+    APPROVALS, Approval, check_record, find_approval, sha256, verify_approval, verify_index,
+};
 pub use fs::{Fs, MemFs};
 pub use plan::{Copy, Plan, Problem, plan};
-pub use record::{Record, list, read_record};
+pub use record::{Record, list, read_record, sid_file, sid_present};
 pub use txn::{Recovery, apply, recover, uninstall};
 
 /// What a package says about itself.
@@ -170,7 +172,32 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
     sha1::Sha1::digest(data).into()
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
+/// A FileText note as one VERIFY `text=` line: decoded as SWI's text dialog did (a UTF-16 LE or BE or a UTF-8
+/// byte-order mark, else one byte per character) with its newlines written as `\n`.
+pub fn text_line(data: &[u8]) -> String {
+    let utf16 = |be: bool| {
+        let units = data[2..].as_chunks::<2>().0.iter().map(|c| {
+            if be {
+                u16::from_be_bytes(*c)
+            } else {
+                u16::from_le_bytes(*c)
+            }
+        });
+        char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect::<String>()
+    };
+    let text = match data {
+        [0xFF, 0xFE, _, ..] => utf16(false),
+        [0xFE, 0xFF, _, ..] => utf16(true),
+        [0xEF, 0xBB, 0xBF, _, ..] => String::from_utf8_lossy(&data[3..]).into_owned(),
+        _ => data.iter().map(|b| char::from(*b)).collect(),
+    };
+    text.replace("\r\n", "\n").replace(['\r', '\n'], "\\n")
+}
+
+/// Lower-case hex, as in the approval folder's names.
+pub fn hex(bytes: &[u8]) -> String {
     use core::fmt::Write;
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -189,4 +216,17 @@ pub(crate) fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
         *o = (digits.next()?? << 4 | digits.next()??) as u8;
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn text_lines() {
+        use super::text_line;
+        assert_eq!(text_line(b"Hi\r\nthere\n\xe9"), "Hi\\nthere\\n\u{e9}");
+        assert_eq!(text_line(b"\xff\xfeH\0i\0\n\0"), "Hi\\n");
+        assert_eq!(text_line(b"\xfe\xff\0H\0i"), "Hi");
+        assert_eq!(text_line("\u{feff}\u{444}\r".as_bytes()), "\u{444}\\n");
+        assert_eq!(text_line(b""), "");
+    }
 }

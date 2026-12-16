@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# NEOSTORE.EXE (0xE0009001): the store app, every install goes through it (docs apps/store.md ST7, NS17). GPL-3.0
+# because it links Slint under GPL-3.0 (NeoSymbian decision 2026-11-06).
+[package]
+name = "neostore"
+description = "NEOSTORE.EXE: the catalogue, app pages, downloads through STOREGET and every install sheet before NEOINST"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+
+[dependencies]
+e32.workspace = true
+slint.workspace = true
+neoapp.workspace = true
+neoui-proto.workspace = true
+inst-ipc.workspace = true
+inst-client.workspace = true
+storeget-ipc.workspace = true
+store-core.workspace = true
+store-ui.workspace = true
