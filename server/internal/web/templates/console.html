@@ -246,7 +246,7 @@
 {{define "report-row"}}
 <div class="row review-item">
   <div class="stack">
-    <p><a href="/apps/{{.Report.AppID}}">{{.Report.AppID}}</a> · <span class="stars">{{.Report.Stars}} ★</span> · device {{slice .Report.Key 0 4}}{{if .Report.Hidden}} · <span class="status rejected">hidden</span>{{end}}{{if .Report.Reports}} · reported {{.Report.Reports}}×{{end}}</p>
+    <p><a href="/apps/{{.Report.AppID}}">{{.Report.AppID}}</a> · <span class="stars">{{.Report.Stars}} ★</span> · device {{upper (slice .Report.Key 0 4)}}{{if .Report.Hidden}} · <span class="status rejected">hidden</span>{{end}}{{if .Report.Reports}} · reported {{.Report.Reports}}×{{end}}</p>
     <p class="prose">“{{.Report.Text}}”</p>
     {{range .Report.Reasons}}<p class="sub">Reason: {{.}}</p>{{end}}
   </div>
@@ -272,7 +272,7 @@
 {{if $item.ReviewNote}}<section class="panel stack"><h2>Review note</h2><p class="prose">{{$item.ReviewNote}}</p></section>{{end}}
 <section class="panel stack">
   <h2>Proposed listing</h2>
-  <p>{{$item.Listing.Summary}}</p>
+  {{if $item.Listing.Summary}}<p>{{$item.Listing.Summary}}</p>{{end}}
   {{if $item.Listing.Description}}<p class="prose">{{$item.Listing.Description}}</p>{{end}}
   <dl class="facts">
     <div><dt>category</dt><dd>{{$item.Listing.Category}} · {{$item.Listing.Kind}}</dd></div>

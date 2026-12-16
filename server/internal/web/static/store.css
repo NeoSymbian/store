@@ -205,3 +205,6 @@ details > :not(summary) { margin-block-start: 10px; }
 .new-app summary { list-style: none; }
 .new-app summary::-webkit-details-marker { display: none; }
 .new-app[open] form { position: absolute; right: 0; top: calc(100% + 8px); z-index: 1; width: min(22rem, 90vw); }
+.review-item.row { justify-content: space-between; align-items: flex-start; }
+.app-cell a { color: var(--ink); text-decoration: none; }
+.app-cell a:hover { color: var(--link-hover); text-decoration: underline; }

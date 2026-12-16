@@ -32,6 +32,7 @@ var views = template.Must(template.New("store").Funcs(template.FuncMap{
 	"langs":        langs,
 	"rating":       func(r *float64) string { return strconv.FormatFloat(*r, 'f', 1, 64) },
 	"initial":      initial,
+	"upper":        strings.ToUpper,
 	"short": func(sha string) string {
 		if len(sha) < 8 {
 			return sha

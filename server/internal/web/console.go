@@ -453,7 +453,10 @@ func describeReview(item db.Submission, admin bool) reviewPage {
 			_ = json.Unmarshal(item.Release.Metadata, &report.Package)
 		}
 		report.SystemCaps = catalog.SystemCapabilities(item.Release.Capabilities)
-		report.Added = difference(item.Release.Capabilities, item.PreviousCapabilities)
+		if item.BaseListed {
+			// A new listing has no earlier release, so nothing is "new" against it.
+			report.Added = difference(item.Release.Capabilities, item.PreviousCapabilities)
+		}
 		report.Removed = difference(item.PreviousCapabilities, item.Release.Capabilities)
 	}
 	return report
