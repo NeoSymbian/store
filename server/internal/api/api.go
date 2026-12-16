@@ -13,19 +13,26 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/NeoSymbian/store/server/internal/catalog"
 )
 
 type Repository interface {
-	Index(ctx context.Context) ([]catalog.Summary, error)
+	Index(ctx context.Context, abi, device string) ([]catalog.Summary, error)
+	Generation(ctx context.Context) (int64, error)
+	Ping(ctx context.Context) error
 	Detail(ctx context.Context, id string) (catalog.Detail, error)
 	Featured(ctx context.Context) (catalog.Featured, error)
 	Categories(ctx context.Context) ([]catalog.Category, error)
 	Search(ctx context.Context, query string) ([]catalog.Summary, error)
 	PublishedMedia(ctx context.Context, sha string) (catalog.Media, error)
 	Download(ctx context.Context, sha string) (catalog.PackageDownload, error)
+	Rate(ctx context.Context, r catalog.Rating) error
+	Report(ctx context.Context, appID string, reviewed, reporter []byte, reason string) error
+	Reviews(ctx context.Context, appID, sort, cursor string) (catalog.ReviewPage, error)
+	Updates(ctx context.Context, abi, device string, installed []catalog.Installed) ([]catalog.Update, error)
 }
 
 type BlobStore interface {
@@ -37,12 +44,28 @@ type server struct {
 	repo    Repository
 	blobs   BlobStore
 	signing ed25519.PrivateKey
+	opts    Options
+	indexes indexCache
+	limits  *limiter
+	now     func() time.Time
 }
 
-// New creates the public read-only handler.
-func New(repo Repository, blobs BlobStore, signingKey ed25519.PrivateKey) http.Handler {
-	s := &server{repo: repo, blobs: blobs, signing: signingKey}
+// Options configure the public API.
+type Options struct {
+	// TrustCFConnectingIP takes the client address from Cloudflare's CF-Connecting-IP header. Set it only when every
+	// request arrives through the Cloudflare tunnel (production), never on a directly reachable port.
+	TrustCFConnectingIP bool
+}
+
+// New creates the public phone API handler.
+func New(repo Repository, blobs BlobStore, signingKey ed25519.PrivateKey, opts Options) http.Handler {
+	s := &server{repo: repo, blobs: blobs, signing: signingKey, opts: opts, limits: newLimiter(), now: time.Now}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("GET /v1/apps/{id}/reviews", s.reviews)
+	mux.HandleFunc("POST /v1/apps/{id}/rating", s.rate)
+	mux.HandleFunc("POST /v1/apps/{id}/reviews/{key}/report", s.report)
+	mux.HandleFunc("POST /v1/updates", s.updates)
 	mux.HandleFunc("GET /v1/index", s.index)
 	mux.HandleFunc("GET /v1/apps/{id}", s.detail)
 	mux.HandleFunc("GET /v1/featured", s.featured)
@@ -119,8 +142,15 @@ func writeResult(w http.ResponseWriter, value any, err error) {
 }
 
 func writeFailure(w http.ResponseWriter, err error) {
-	if errors.Is(err, catalog.ErrNotFound) {
+	switch {
+	case errors.Is(err, catalog.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not found")
+		return
+	case errors.Is(err, catalog.ErrStale):
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	case errors.Is(err, catalog.ErrBadCursor):
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	slog.Error("Store API request failed", "error", err)

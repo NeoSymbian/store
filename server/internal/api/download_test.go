@@ -57,7 +57,7 @@ func packageFixture() (*testRepo, *packageStore) {
 
 func TestClassicDownloadRanges(t *testing.T) {
 	repo, objects := packageFixture()
-	handler := New(repo, objects, nil)
+	handler := New(repo, objects, nil, Options{})
 	path := "/dl/" + repo.pkg.SHA256
 	etag := `"` + repo.pkg.SHA256 + `"`
 
@@ -121,7 +121,7 @@ func TestClassicDownloadRanges(t *testing.T) {
 
 func TestClassicDownloadChecksVisibilityAndObjectSize(t *testing.T) {
 	repo, objects := packageFixture()
-	handler := New(repo, objects, nil)
+	handler := New(repo, objects, nil, Options{})
 	request(t, handler, "/dl/malformed", nil, http.StatusNotFound)
 	if repo.lookups != 0 {
 		t.Fatal("malformed digest reached the catalogue")
@@ -150,7 +150,7 @@ func (r *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
 
 func TestClassicDownloadRefreshesWriteDeadline(t *testing.T) {
 	repo, objects := packageFixture()
-	handler := New(repo, objects, nil)
+	handler := New(repo, objects, nil, Options{})
 	req := httptest.NewRequest(http.MethodGet, "/dl/"+repo.pkg.SHA256, nil)
 	recorder := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 	before := time.Now()

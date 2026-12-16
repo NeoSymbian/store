@@ -25,7 +25,7 @@ const (
 
 var installTypes = [...]string{"SA", "SP", "PU", "PA", "PP"}
 
-var capabilityNames = [...]string{
+var CapabilityNames = [...]string{
 	"TCB", "CommDD", "PowerMgmt", "MultimediaDD", "ReadDeviceData",
 	"WriteDeviceData", "DRM", "TrustedUI", "ProtServ", "DiskAdmin",
 	"NetworkControl", "AllFiles", "SwEvent", "NetworkServices", "LocalServices",
@@ -367,8 +367,8 @@ func capabilities(bits uint64) []string {
 		if bits&1 == 0 {
 			continue
 		}
-		if i < len(capabilityNames) {
-			names = append(names, capabilityNames[i])
+		if i < len(CapabilityNames) {
+			names = append(names, CapabilityNames[i])
 		} else {
 			names = append(names, fmt.Sprintf("Capability(%d)", i))
 		}

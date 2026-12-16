@@ -2,7 +2,10 @@
 
 package catalog
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 var ErrNotFound = errors.New("catalogue entry not found")
 
@@ -93,6 +96,10 @@ type Summary struct {
 	Code     *uint64  `json:"code"`
 	Size     *int64   `json:"size"`
 	SHA256   *string  `json:"sha256"`
+	// Appended in ST8/NS15; older clients ignore them.
+	ABI         *string `json:"abi"`
+	Format      *string `json:"format"`
+	RatingCount int64   `json:"rating_count"`
 }
 
 type Detail struct {
@@ -106,7 +113,7 @@ type Detail struct {
 	Releases        []Release       `json:"releases"`
 	Capabilities    []string        `json:"caps"`
 	RatingHistogram []int           `json:"rating_histogram"`
-	TopReviews      []struct{}      `json:"top_reviews"`
+	TopReviews      []Review        `json:"top_reviews"`
 }
 
 type Featured struct {
@@ -119,3 +126,76 @@ type FeaturedCollection struct {
 	Name string    `json:"name"`
 	Apps []Summary `json:"apps"`
 }
+
+// Review is one visible rating. Device is the first four hex digits of the device key (NS03: "Device 9C41").
+type Review struct {
+	Device  string `json:"device"`
+	Key     string `json:"key"`
+	Stars   int    `json:"stars"`
+	Text    string `json:"text"`
+	Version string `json:"version"`
+	Updated string `json:"updated"`
+}
+
+// ReviewPage is one page of reviews; Next is the opaque cursor for the following page, empty at the end.
+type ReviewPage struct {
+	Reviews []Review `json:"reviews"`
+	Next    string   `json:"next"`
+}
+
+// Rating is a device's signed rating as posted (ST8).
+type Rating struct {
+	AppID   string
+	Stars   int
+	Text    string
+	Version string
+	TS      int64
+	PubKey  []byte
+	Sig     []byte
+}
+
+// Installed is one (uid, code) pair a phone reports to /v1/updates.
+type Installed struct {
+	UID  uint32 `json:"uid"`
+	Code uint64 `json:"code"`
+}
+
+// Update is a newer approved release for an installed package.
+type Update struct {
+	AppID string `json:"id"`
+	Release
+}
+
+// Report is an open report on a review, for the admin queue.
+type Report struct {
+	AppID   string
+	Key     string
+	Stars   int
+	Text    string
+	Hidden  bool
+	Reports int
+	Reasons []string
+}
+
+// ErrStale refuses a rating that is not newer than the device's stored one (a replay).
+var ErrStale = errors.New("this device already posted an equal or newer rating")
+
+// RatingDomain and ReportDomain prefix the device-signed messages (ST8, store.md "Ratings").
+const (
+	RatingDomain = "neostore-rating-v1\x00"
+	ReportDomain = "neostore-report-v1\x00"
+)
+
+// RatingMessage is what a device signs for a rating: RatingDomain, then app id, stars, version, ts and text, each
+// followed by a NUL except the text. The text may hold anything but NUL.
+func RatingMessage(r Rating) []byte {
+	return fmt.Appendf([]byte(RatingDomain), "%s\x00%d\x00%s\x00%d\x00%s", r.AppID, r.Stars, r.Version, r.TS, r.Text)
+}
+
+// ReportMessage is what a device signs to report a review: ReportDomain, app id, the reviewed key in hex, ts, reason.
+func ReportMessage(appID, reviewedKey string, ts int64, reason string) []byte {
+	return fmt.Appendf([]byte(ReportDomain), "%s\x00%s\x00%d\x00%s", appID, reviewedKey, ts, reason)
+}
+
+// ErrBadCursor refuses a reviews cursor or sort the server did not make.
+var ErrBadCursor = errors.New("invalid reviews cursor or sort")

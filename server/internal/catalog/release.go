@@ -6,10 +6,32 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"io"
+	"slices"
+
+	"github.com/NeoSymbian/store/server/internal/npk"
 )
 
 const ApprovalDomain = "neostore-sis-approval-v1\x00"
 const PackageMIME = "application/vnd.symbian.install"
+const NPKMIME = "application/vnd.neosymbian.npk"
+
+// DefaultABI is what today's phones run (NS15); SIS releases are always this ABI.
+const DefaultABI = "e32-aarch32"
+
+// UserCapabilities are granted after the consent screen (NS07); every other capability needs store review.
+var UserCapabilities = []string{"NetworkServices", "LocalServices", "ReadUserData", "WriteUserData", "Location", "UserEnvironment"}
+
+// SystemCapabilities returns the requested capabilities that only review can grant, in request order.
+func SystemCapabilities(requested []string) []string {
+	out := []string{}
+	for _, c := range requested {
+		if !slices.Contains(UserCapabilities, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
 
 type ReleaseInput struct {
 	Package      string `json:"package"`
@@ -31,10 +53,42 @@ type PreparedRelease struct {
 	Capabilities []string
 	Input        ReleaseInput
 	Proof        []byte
+	// .npk only: Code from the manifest (SIS codes are assigned), the neoui key, the signer and every EXE's SID.
+	ABI       string
+	Devices   []string
+	Code      uint64
+	Key       string
+	SignerKey string
+	SIDs      []uint32
+	// Set by review: the system capabilities the admin approved (NS07).
+	ApprovedSystemCaps []string
 }
 
 func (r PreparedRelease) Media() Media {
+	if r.Format == "npk" {
+		return Media{SHA256: r.SHA256, Size: r.Size, MIME: NPKMIME}
+	}
 	return Media{SHA256: r.SHA256, Size: r.Size, MIME: PackageMIME}
+}
+
+func prepareNPK(r io.ReaderAt, size int64, digest string) (PreparedRelease, error) {
+	pkg, err := npk.Read(r, size)
+	if err != nil {
+		return PreparedRelease{}, err
+	}
+	metadata, err := json.Marshal(pkg)
+	if err != nil {
+		return PreparedRelease{}, err
+	}
+	sids := make([]uint32, 0, len(pkg.Exes))
+	for _, e := range pkg.Exes {
+		sids = append(sids, e.SID, e.UID3)
+	}
+	return PreparedRelease{
+		Format: "npk", SHA256: digest, Size: size, UID: pkg.UID, Version: pkg.Version, Vendor: pkg.Vendor,
+		Metadata: metadata, Capabilities: pkg.Capabilities, ABI: pkg.ABI, Devices: pkg.Devices, Code: pkg.Code,
+		Key: pkg.Key, SignerKey: pkg.SignerKey, SIDs: sids,
+	}, nil
 }
 
 type Release struct {
@@ -49,6 +103,9 @@ type Release struct {
 	Licence      string   `json:"licence"`
 	Vendor       string   `json:"vendor"`
 	Capabilities []string `json:"caps"`
+	SystemCaps   []string `json:"approved_system_caps"`
+	ABI          string   `json:"abi"`
+	Devices      []string `json:"devices"`
 	Download     string   `json:"download"`
 	Approval     Approval `json:"approval"`
 }
@@ -66,6 +123,7 @@ type ApprovalRecord struct {
 	Version            string   `json:"version"`
 	Code               uint64   `json:"code"`
 	Format             string   `json:"format"`
+	ABI                string   `json:"abi"`
 	SHA256             string   `json:"sha256"`
 	Size               int64    `json:"size"`
 	ApprovedSystemCaps []string `json:"approved_system_caps"`

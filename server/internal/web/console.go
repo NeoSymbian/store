@@ -4,6 +4,7 @@ package web
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/NeoSymbian/store/server/internal/auth"
 	"github.com/NeoSymbian/store/server/internal/catalog"
 	"github.com/NeoSymbian/store/server/internal/db"
+	"github.com/NeoSymbian/store/server/internal/npk"
 	"github.com/NeoSymbian/store/server/internal/sis"
 )
 
@@ -27,13 +29,25 @@ type Workflow interface {
 	SaveListing(ctx context.Context, githubID, id int64, input db.ListingEdit) error
 	UploadMedia(ctx context.Context, githubID, id int64, slot string, source io.Reader) error
 	RemoveMedia(ctx context.Context, githubID, id int64, slot string) error
-	UploadSIS(ctx context.Context, githubID, id int64, filename string, source io.Reader, input db.SISInput) error
+	UploadPackage(ctx context.Context, githubID, id int64, filename string, source io.Reader, input db.SISInput) error
 	OpenMedia(ctx context.Context, githubID int64, admin bool, id int64, slot string) (io.ReadCloser, catalog.Media, error)
 	Submit(ctx context.Context, githubID, id int64) error
 	Revise(ctx context.Context, githubID, id int64) (int64, error)
 	Discard(ctx context.Context, githubID, id int64) error
 	Queue(ctx context.Context) ([]db.Submission, error)
-	Decide(ctx context.Context, adminID int64, adminLogin string, id int64, decision, note string) error
+	Decide(ctx context.Context, adminID int64, adminLogin string, id int64, decision, note string, systemCaps []string) error
+	Keys(ctx context.Context, githubID int64) ([]db.DevKey, error)
+	AddKey(ctx context.Context, githubID int64, pub []byte, label string) error
+	RevokeKey(ctx context.Context, actor int64, admin bool, id int64) error
+	ReserveUIDs(ctx context.Context, githubID int64, another bool) (db.UIDRange, error)
+	UIDRanges(ctx context.Context, githubID int64) ([]db.UIDRange, error)
+	Reports(ctx context.Context) ([]catalog.Report, error)
+	SetRatingHidden(ctx context.Context, adminID int64, appID string, key []byte, hidden bool) error
+}
+
+type keysPage struct {
+	Keys   []db.DevKey
+	Ranges []db.UIDRange
 }
 
 type dashboardPage struct {
@@ -56,8 +70,10 @@ type reviewPage struct {
 	Submission db.Submission
 	Artwork    []artworkSlot
 	Package    sis.Package
+	NPK        npk.Package
 	Added      []string
 	Removed    []string
+	SystemCaps []string
 	AdminView  bool
 }
 
@@ -77,6 +93,12 @@ func (s *Site) RegisterConsole(mux *http.ServeMux, login *auth.Auth) {
 	mux.Handle("GET /console/review", login.Admin(http.HandlerFunc(s.queue)))
 	mux.Handle("GET /console/review/{id}", login.Admin(http.HandlerFunc(s.review)))
 	mux.Handle("POST /console/review/{id}", login.Admin(http.HandlerFunc(s.decide)))
+	mux.Handle("GET /console/keys", login.Require(http.HandlerFunc(s.keys)))
+	mux.Handle("POST /console/keys", login.Require(http.HandlerFunc(s.addKey)))
+	mux.Handle("POST /console/keys/{id}/revoke", login.Require(http.HandlerFunc(s.revokeKey)))
+	mux.Handle("POST /console/uids", login.Require(http.HandlerFunc(s.reserveUIDs)))
+	mux.Handle("GET /console/reports", login.Admin(http.HandlerFunc(s.reports)))
+	mux.Handle("POST /console/ratings/{app}/{key}", login.Admin(http.HandlerFunc(s.moderate)))
 }
 
 func consolePage(r *http.Request, title string, data any) page {
@@ -290,7 +312,9 @@ func (s *Site) decide(w http.ResponseWriter, r *http.Request) {
 	id, err := submissionID(r)
 	if err == nil {
 		actor := auth.Current(r)
-		err = s.workflow.Decide(r.Context(), actor.ID, actor.Login, id, r.PostFormValue("decision"), r.PostFormValue("note"))
+		_ = r.ParseForm()
+		err = s.workflow.Decide(r.Context(), actor.ID, actor.Login, id, r.PostFormValue("decision"), r.PostFormValue("note"),
+			r.PostForm["cap"])
 	}
 	if err != nil {
 		consoleError(w, r, err)
@@ -313,7 +337,12 @@ func artwork(item db.Submission) []artworkSlot {
 func describeReview(item db.Submission, admin bool) reviewPage {
 	report := reviewPage{Submission: item, Artwork: artwork(item), AdminView: admin}
 	if item.Release != nil {
-		_ = json.Unmarshal(item.Release.Metadata, &report.Package)
+		if item.Release.Format == "npk" {
+			_ = json.Unmarshal(item.Release.Metadata, &report.NPK)
+		} else {
+			_ = json.Unmarshal(item.Release.Metadata, &report.Package)
+		}
+		report.SystemCaps = catalog.SystemCapabilities(item.Release.Capabilities)
 		report.Added = difference(item.Release.Capabilities, item.PreviousCapabilities)
 		report.Removed = difference(item.PreviousCapabilities, item.Release.Capabilities)
 	}
@@ -365,12 +394,94 @@ func reviewMessage(err error) string {
 	case http.StatusNotFound:
 		return "This submission or attachment is unavailable."
 	case http.StatusConflict:
-		return "The submission is no longer current. Open it again to see the latest status."
+		if !errors.Is(err, db.ErrReviewConflict) || err.Error() == db.ErrReviewConflict.Error() {
+			return "The submission is no longer current. Open it again to see the latest status."
+		}
+		return err.Error()
 	case http.StatusBadRequest:
 		return err.Error()
 	case http.StatusTooManyRequests:
+		if err.Error() != db.ErrReviewQuota.Error() {
+			return err.Error()
+		}
 		return "The draft or upload limit has been reached. Remove an unused draft and try again."
 	default:
 		return "The Store could not complete this request."
 	}
+}
+
+func (s *Site) keys(w http.ResponseWriter, r *http.Request) {
+	id := auth.Current(r).ID
+	keys, err := s.workflow.Keys(r.Context(), id)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	ranges, err := s.workflow.UIDRanges(r.Context(), id)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	render(w, http.StatusOK, "keys", consolePage(r, "Signing keys and UIDs", keysPage{Keys: keys, Ranges: ranges}))
+}
+
+func (s *Site) addKey(w http.ResponseWriter, r *http.Request) {
+	pub, err := db.ParsePublicKey(r.PostFormValue("pubkey"))
+	if err == nil {
+		err = s.workflow.AddKey(r.Context(), auth.Current(r).ID, pub, r.PostFormValue("label"))
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/console/keys", http.StatusSeeOther)
+}
+
+func (s *Site) revokeKey(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		consoleError(w, r, db.ErrReviewNotFound)
+		return
+	}
+	actor := auth.Current(r)
+	if err := s.workflow.RevokeKey(r.Context(), actor.ID, false, id); err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/console/keys", http.StatusSeeOther)
+}
+
+func (s *Site) reserveUIDs(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.workflow.ReserveUIDs(r.Context(), auth.Current(r).ID, false); err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/console/keys", http.StatusSeeOther)
+}
+
+func (s *Site) reports(w http.ResponseWriter, r *http.Request) {
+	items, err := s.workflow.Reports(r.Context())
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	render(w, http.StatusOK, "reports", consolePage(r, "Reported reviews", items))
+}
+
+func (s *Site) moderate(w http.ResponseWriter, r *http.Request) {
+	key, err := hex.DecodeString(r.PathValue("key"))
+	action := r.PostFormValue("action")
+	if err != nil || len(key) != 32 || (action != "hide" && action != "show") {
+		consoleError(w, r, db.ErrReviewInvalid)
+		return
+	}
+	err = s.workflow.SetRatingHidden(r.Context(), auth.Current(r).ID, r.PathValue("app"), key, action == "hide")
+	if errors.Is(err, catalog.ErrNotFound) {
+		err = db.ErrReviewNotFound
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/console/reports", http.StatusSeeOther)
 }

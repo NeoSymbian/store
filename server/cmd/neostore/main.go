@@ -23,7 +23,9 @@ import (
 	"github.com/NeoSymbian/store/server/internal/db"
 )
 
-const usage = "usage: neostore {serve | migrate | admin keygen --out PATH | admin import --file PATH | admin bind-app --app SLUG --github-id ID}"
+const usage = "usage: neostore {serve | migrate | admin keygen --out PATH | admin import --file PATH | " +
+	"admin bind-app --app SLUG --github-id ID | admin dev-key add --github-id ID --pubkey KEY --label TEXT | " +
+	"admin dev-key revoke --pubkey KEY | admin uid-range --github-id ID [--another]}"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -61,6 +63,10 @@ func run(ctx context.Context, args []string) error {
 		return importCatalogue(ctx, path)
 	case len(args) >= 2 && args[0] == "admin" && args[1] == "bind-app":
 		return bindApp(ctx, args[2:])
+	case len(args) >= 3 && args[0] == "admin" && args[1] == "dev-key":
+		return devKey(ctx, args[2], args[3:])
+	case len(args) >= 2 && args[0] == "admin" && args[1] == "uid-range":
+		return uidRange(ctx, args[2:])
 	default:
 		return errors.New(usage)
 	}

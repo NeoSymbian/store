@@ -1,6 +1,7 @@
 {{define "dashboard"}}
 {{template "head" .}}
 <h1>My apps</h1>
+<p><a href="/console/keys">Signing keys and UIDs</a> for NeoSymbian (.npk) apps{{if .Admin}} · <a href="/console/review">Review queue</a> · <a href="/console/reports">Reported reviews</a>{{end}}</p>
 <section class="panel stack">
   <h2>New listing or update</h2>
   <form class="row form-row" method="post" action="/console/drafts">
@@ -25,7 +26,7 @@
   {{range .Data.Submissions}}<article class="row release-row">
     <div>
       <a href="/console/submissions/{{.ID}}">{{if .Listing.Name}}{{.Listing.Name}}{{else}}{{.Slug}}{{end}}</a>
-      <p class="muted">{{.Slug}} · {{if .HasRelease}}SIS release{{else}}Listing{{end}}</p>
+      <p class="muted">{{.Slug}} · {{if .HasRelease}}Package release{{else}}Listing{{end}}</p>
     </div>
     {{template "status" .Status}}
   </article>{{else}}<p class="muted">You have no submissions.</p>{{end}}
@@ -85,7 +86,7 @@
   <p>Package staged. The package digest and proof will be included in the review.</p>
   <a href="/console/submissions/{{$id}}/release">View or replace package</a>
   {{else}}
-  <p>{{if .Data.Submission.BaseListed}}You can submit a listing-only update or attach a new release.{{else}}Attach a SIS package before submitting this listing.{{end}}</p>
+  <p>{{if .Data.Submission.BaseListed}}You can submit a listing-only update or attach a new release.{{else}}Attach a package (.sis, .sisx or .npk) before submitting this listing.{{end}}</p>
   <a href="/console/submissions/{{$id}}/release">New release</a>
   {{end}}
   <div class="row">
@@ -108,7 +109,7 @@
 <p><a href="/console/submissions/{{.Data.ID}}">Back to listing editor</a></p>
 <h1>New release</h1>
 <p class="muted digest">{{.Data.Slug}}</p>
-<noscript>Enable JavaScript to upload a SIS package from this page.</noscript>
+<noscript>Enable JavaScript to upload a package from this page.</noscript>
 {{if .Data.Release}}
 <section class="panel stack">
   <h2>Staged package</h2>
@@ -122,9 +123,10 @@
   <p class="muted" id="source-help">Identify the source and build that produced this exact package.</p>
   <label><span>Release licence</span><input required name="licence" maxlength="256" value="{{with $release}}{{.Input.Licence}}{{end}}"></label>
   <label><span>Public release notes and notices</span><textarea name="notes" rows="6">{{with $release}}{{.Input.Notes}}{{end}}</textarea></label>
-  <label><span>Private redistribution proof</span><textarea required name="proof" rows="6" aria-describedby="proof-help">{{with $release}}{{printf "%s" .Proof}}{{end}}</textarea></label>
-  <p class="muted" id="proof-help">Paste the permission or licence evidence covering these exact bytes and bundled components. Only you and the reviewer can see it.</p>
-  <label><span>SIS package (up to 64 MiB)</span><input required type="file" name="file" accept=".sis,.sisx"></label>
+  <label><span>Private redistribution proof</span><textarea name="proof" rows="6" aria-describedby="proof-help">{{with $release}}{{printf "%s" .Proof}}{{end}}</textarea></label>
+  <p class="muted" id="proof-help">Required for classic SIS packages: paste the permission or licence evidence covering these exact bytes and bundled components. Only you and the reviewer can see it.</p>
+  <label><span>Package (.sis, .sisx or a signed .npk, up to 64 MiB)</span><input required type="file" name="file" accept=".sis,.sisx,.npk" aria-describedby="package-help"></label>
+  <p class="muted" id="package-help">An .npk must be signed with one of <a href="/console/keys">your registered keys</a> and use your reserved UIDs.</p>
   <div><button class="button">Stage package</button></div>
   <p class="error upload-error" role="alert" hidden></p>
 </form>
@@ -135,10 +137,11 @@
 {{define "queue"}}
 {{template "head" .}}
 <h1>Review queue</h1>
+<p><a href="/console/reports">Reported reviews</a></p>
 <div class="panel stack">
 {{range .Data}}
   <article class="row release-row">
-    <div><h2><a href="/console/review/{{.ID}}">{{.Listing.Name}}</a></h2><p class="muted">{{.Slug}} · @{{.OwnerLogin}}{{if .HasRelease}} · SIS release{{else}} · Listing edit{{end}}</p></div>
+    <div><h2><a href="/console/review/{{.ID}}">{{.Listing.Name}}</a></h2><p class="muted">{{.Slug}} · @{{.OwnerLogin}}{{if .HasRelease}} · Package release{{else}} · Listing edit{{end}}</p></div>
     {{template "status" .Status}}
   </article>
 {{else}}
@@ -169,23 +172,36 @@
 </section>
 {{with $item.Release}}
 <section class="panel stack">
-  <h2>Extracted SIS metadata</h2>
+  <h2>{{if eq .Format "npk"}}Extracted .npk manifest{{else}}Extracted SIS metadata{{end}}</h2>
   <dl class="facts">
     {{if $review.Package.Name}}<dt>Package name</dt><dd>{{$review.Package.Name}}</dd>{{end}}
-    <dt>Version</dt><dd>{{printf "%d.%d.%d" (index .Version 0) (index .Version 1) (index .Version 2)}}</dd>
+    <dt>Version</dt><dd>{{printf "%d.%d.%d" (index .Version 0) (index .Version 1) (index .Version 2)}}{{if eq .Format "npk"}} · code {{.Code}}{{end}}</dd>
     <dt>UID</dt><dd>{{printf "0x%08X" .UID}}</dd>
     <dt>Vendor</dt><dd>{{.Vendor}}</dd>
     <dt>Format</dt><dd>{{.Format}} · {{size .Size}}</dd>
+    {{if eq .Format "npk"}}
+    <dt>App key</dt><dd>{{.Key}}</dd>
+    <dt>ABI</dt><dd>{{.ABI}}</dd>
+    <dt>Devices</dt><dd>{{range $i, $d := .Devices}}{{if $i}}, {{end}}{{$d}}{{else}}All{{end}}</dd>
+    <dt>Signer key</dt><dd><code class="digest">{{.SignerKey}}</code></dd>
+    {{if $review.NPK.Resident}}<dt>Resident</dt><dd>Yes: started at every boot (needs review)</dd>{{end}}
+    {{end}}
     {{if $review.Package.InstallType}}<dt>Install type</dt><dd>{{$review.Package.InstallType}}</dd>{{end}}
     {{if $review.Package.Signer}}<dt>Legacy signer</dt><dd>{{$review.Package.Signer.Subject}} (informational)</dd>{{end}}
     <dt>SHA-256</dt><dd><code class="digest">{{.SHA256}}</code></dd>
   </dl>
+  {{if eq .Format "npk"}}
+  <details><summary>Executables and files</summary>
+    <ul>{{range $review.NPK.Exes}}<li>{{.File}} · SID {{printf "0x%08X" .SID}} · VID {{printf "0x%08X" .VID}} · {{range $i, $c := .Caps}}{{if $i}}, {{end}}{{$c}}{{else}}no capabilities{{end}}</li>{{end}}</ul>
+    <ul>{{range $review.NPK.Files}}<li><code>{{.Target}}</code> · {{.Op}}{{if .Src}} · {{size .Size}}{{end}}</li>{{end}}</ul>
+  </details>
+  {{end}}
   <div class="fields">
     <div><h3>Requested capabilities</h3><ul>{{range .Capabilities}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></div>
     <div><h3>Added</h3><ul>{{range $review.Added}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></div>
     <div><h3>Removed</h3><ul>{{range $review.Removed}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></div>
   </div>
-  <p class="muted">Store approval grants no system capabilities.</p>
+  {{if $review.SystemCaps}}<p class="muted">System capabilities are granted only where the reviewer ticks them below; user capabilities come from the consent screen.</p>{{else}}<p class="muted">The package asks for user capabilities only; the phone's consent screen grants them.</p>{{end}}
 </section>
 <section class="panel stack">
   <h2>Redistribution</h2>
@@ -203,6 +219,9 @@
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label><span>Review note</span><textarea name="note" rows="4" maxlength="8000" aria-describedby="review-note-help"></textarea></label>
   <p id="review-note-help" class="muted">A note is required when requesting changes, rejecting, or approving your own submission.</p>
+  {{if .Data.SystemCaps}}<fieldset><legend>Grant system capabilities on approval</legend>
+    {{range .Data.SystemCaps}}<label><input type="checkbox" name="cap" value="{{.}}"> {{.}}</label>{{end}}
+  </fieldset>{{end}}
   <div class="row decisions">
     <button name="decision" value="approve" class="button">Approve</button>
     <button name="decision" value="changes" class="button secondary">Ask for changes</button>
@@ -215,5 +234,58 @@
   <button class="button">Create revised draft</button>
 </form>
 {{end}}
+{{template "foot" .}}
+{{end}}
+
+{{define "keys"}}
+{{template "head" .}}
+<p><a href="/console/">My apps</a></p>
+<h1>Signing keys and UIDs</h1>
+<section class="panel stack">
+  <h2>UIDs</h2>
+  {{range .Data.Ranges}}<p><code>{{.}}</code></p>{{else}}
+  <p class="muted">NeoSymbian apps use store-assigned UIDs. Reserve a block of 256 for your package UIDs and every EXE's UID3 and SID.</p>
+  <form method="post" action="/console/uids"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button">Reserve UIDs</button></form>
+  {{end}}
+</section>
+<section class="panel stack">
+  <h2>Signing keys</h2>
+  <p class="muted">An .npk is accepted when its META/SIGNATURE key is one of your active keys. Revoking a key keeps the releases it signed.</p>
+  {{range .Data.Keys}}<article class="row release-row">
+    <div><strong>{{.Label}}</strong><p class="muted"><code class="digest">{{.PubKey}}</code> · added {{.CreatedAt.Format "2006-01-02"}}{{with .RevokedAt}} · revoked {{.Format "2006-01-02"}}{{end}}</p></div>
+    {{if not .RevokedAt}}<form method="post" action="/console/keys/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="button secondary">Revoke</button></form>{{end}}
+  </article>{{else}}<p class="muted">You have no keys yet.</p>{{end}}
+  <form class="stack" method="post" action="/console/keys">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label><span>Label</span><input required name="label" maxlength="64" placeholder="Build machine"></label>
+    <label><span>Ed25519 public key (64 hex digits or base64)</span><input required name="pubkey" maxlength="100" class="digest"></label>
+    <div><button class="button">Add key</button></div>
+  </form>
+</section>
+{{template "foot" .}}
+{{end}}
+
+{{define "reports"}}
+{{template "head" .}}
+<p><a href="/console/review">Review queue</a></p>
+<h1>Reported reviews</h1>
+<div class="panel stack">
+{{range .Data}}
+  <article class="row release-row">
+    <div>
+      <p><a href="/apps/{{.AppID}}">{{.AppID}}</a> · {{.Stars}} ★ · Device {{slice .Key 0 4}}{{if .Hidden}} · hidden{{end}}{{if .Reports}} · {{.Reports}} open report(s){{end}}</p>
+      <p class="prose">{{.Text}}</p>
+      {{range .Reasons}}<p class="muted">Reason: {{.}}</p>{{end}}
+    </div>
+    <form method="post" action="/console/ratings/{{.AppID}}/{{.Key}}">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      {{if .Hidden}}<button name="action" value="show" class="button secondary">Show</button>{{else}}<button name="action" value="hide" class="button">Hide</button>
+      <button name="action" value="show" class="button secondary">Keep</button>{{end}}
+    </form>
+  </article>
+{{else}}
+  <p class="muted">No reported or hidden reviews.</p>
+{{end}}
+</div>
 {{template "foot" .}}
 {{end}}

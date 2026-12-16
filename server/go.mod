@@ -3,6 +3,7 @@ module github.com/NeoSymbian/store/server
 go 1.27.3
 
 require (
+	github.com/BurntSushi/toml v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/testcontainers/testcontainers-go v0.40.0

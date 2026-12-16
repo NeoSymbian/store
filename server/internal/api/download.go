@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/NeoSymbian/store/server/internal/catalog"
 )
 
 const (
@@ -32,7 +34,7 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, err)
 		return
 	}
-	if pkg.SHA256 != digest || pkg.Size <= 0 || (pkg.Format != "sis" && pkg.Format != "sisx") {
+	if pkg.SHA256 != digest || pkg.Size <= 0 || (pkg.Format != "sis" && pkg.Format != "sisx" && pkg.Format != "npk") {
 		writeFailure(w, errors.New("invalid package download metadata"))
 		return
 	}
@@ -47,7 +49,11 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/vnd.symbian.install")
+	contentType := catalog.PackageMIME
+	if pkg.Format == "npk" {
+		contentType = catalog.NPKMIME
+	}
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
 		"filename": pkg.AppID + "-" + pkg.Version + "." + pkg.Format,
 	}))

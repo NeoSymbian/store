@@ -12,11 +12,11 @@ import (
 )
 
 const summaryColumns = `s.id, s.name, s.summary, s.kind, s.platform, s.category, s.icon,
-	s.package_uid, s.version, s.code, s.size, s.sha256`
+	s.package_uid, s.version, s.code, s.size, s.sha256, s.app_key, s.abi, s.format, s.rating, s.rating_count`
 
 func summaryFields(s *catalog.Summary) []any {
 	return []any{&s.ID, &s.Name, &s.Summary, &s.Kind, &s.Platform, &s.Category, &s.Icon,
-		&s.UID, &s.Version, &s.Code, &s.Size, &s.SHA256}
+		&s.UID, &s.Version, &s.Code, &s.Size, &s.SHA256, &s.Key, &s.ABI, &s.Format, &s.Rating, &s.RatingCount}
 }
 
 func scanSummary(row pgx.CollectableRow) (catalog.Summary, error) {
@@ -25,20 +25,32 @@ func scanSummary(row pgx.CollectableRow) (catalog.Summary, error) {
 	return s, err
 }
 
-func (d *DB) Index(ctx context.Context) ([]catalog.Summary, error) {
-	rows, err := d.pool.Query(ctx, `SELECT `+summaryColumns+` FROM listed_app_summaries s ORDER BY s.id COLLATE "C"`)
+// Index lists every listed app with the newest release this ABI and device can run ("" = any device).
+func (d *DB) Index(ctx context.Context, abi, device string) ([]catalog.Summary, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+summaryColumns+` FROM app_summaries($1, $2) s ORDER BY s.id COLLATE "C"`,
+		abi, device)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, scanSummary)
 }
 
+// Generation changes whenever the catalogue, a release or a rating changes (migration 005's triggers).
+func (d *DB) Generation(ctx context.Context) (int64, error) {
+	var generation int64
+	err := d.pool.QueryRow(ctx, `SELECT generation FROM catalogue_state`).Scan(&generation)
+	return generation, err
+}
+
+// Ping checks the database for /healthz.
+func (d *DB) Ping(ctx context.Context) error { return d.pool.Ping(ctx) }
+
 func (d *DB) Detail(ctx context.Context, id string) (catalog.Detail, error) {
 	detail := catalog.Detail{
 		Releases:        []catalog.Release{},
 		Capabilities:    []string{},
-		RatingHistogram: []int{},
-		TopReviews:      []struct{}{},
+		RatingHistogram: []int{0, 0, 0, 0, 0},
+		TopReviews:      []catalog.Review{},
 	}
 	err := pgx.BeginTxFunc(ctx, d.pool, readSnapshot, func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx, `SELECT `+summaryColumns+`, a.licence, a.source_url, a.banner, d.id, d.name
@@ -67,9 +79,16 @@ func (d *DB) Detail(ctx context.Context, id string) (catalog.Detail, error) {
 			return err
 		}
 		detail.Releases, err = listedReleases(ctx, tx, id)
-		if err == nil && len(detail.Releases) > 0 {
+		if err != nil {
+			return err
+		}
+		if len(detail.Releases) > 0 {
 			detail.Capabilities = detail.Releases[0].Capabilities
 		}
+		if detail.RatingHistogram, err = histogram(ctx, tx, id); err != nil {
+			return err
+		}
+		detail.TopReviews, err = topReviews(ctx, tx, id)
 		return err
 	})
 	return detail, err

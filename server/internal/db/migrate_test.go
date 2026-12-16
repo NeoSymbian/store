@@ -93,13 +93,26 @@ func checkMigrationFromST1(t *testing.T, ctx context.Context, database *DB) {
 	}
 	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	packageSHA := strings.Repeat("a", 64)
-	previous := catalog.PreparedRelease{Format: "sis", SHA256: packageSHA, Size: 1024, UID: 0xe0009001,
-		Version: [3]uint32{1, 0, 0}, Vendor: "Original Vendor", Metadata: []byte(`{}`),
-		Proof: []byte("original permission"), Input: catalog.ReleaseInput{Source: "source", Licence: "MIT", ApprovedBy: "operator"}}
-	previousListing := catalog.Listing{ID: "z-old-release", DeveloperID: "old-developer", Platform: "s60", Kind: "app",
-		Category: "old-category", Status: "listed", Texts: map[string]catalog.Text{"en": {Name: "Original release"}}}
-	if err := database.ImportReleases(ctx, catalog.Manifest{Apps: []catalog.Listing{previousListing}}, nil,
-		map[string]catalog.PreparedRelease{previousListing.ID: previous}, key); err != nil {
+	previousListing := catalog.Listing{ID: "z-old-release"}
+	// Write the release as an ST1 server did, on the ST1 schema: later imports need later columns.
+	approval, err := catalog.SignApproval(key, catalog.ApprovalRecord{ID: 1, AppID: previousListing.ID, UID: 0xe0009001,
+		Vendor: "Original Vendor", Version: "1.0.0", Code: 1, Format: "sis", SHA256: packageSHA, Size: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.pool.Exec(ctx, `
+		INSERT INTO apps (id, developer_id, platform, kind, category_id, status, package_uid, package_vendor)
+			VALUES ('z-old-release', 'old-developer', 's60', 'app', 'old-category', 'listed', 3758133249, 'Original Vendor');
+		INSERT INTO app_texts (app_id, lang, name, caption, summary, description)
+			VALUES ('z-old-release', 'en', 'Original release', '', '', '');
+		INSERT INTO package_blobs (sha256, size) VALUES (repeat('a', 64), 1024);`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.pool.Exec(ctx, `INSERT INTO releases (app_id, code, major, minor, build, format, sha256,
+		controller, requested_caps, provenance, licence, redistribution_proof, approver, notes, status,
+		approval_payload, approval_signature)
+		VALUES ('z-old-release', 1, 1, 0, 0, 'sis', repeat('a', 64), '{}', '{}', 'source', 'MIT',
+		'original permission', 'operator', '', 'approved', $1, $2)`, approval.Payload, approval.Signature); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -108,7 +121,7 @@ func checkMigrationFromST1(t *testing.T, ctx context.Context, database *DB) {
 		}
 	}
 
-	index, err := database.Index(ctx)
+	index, err := database.Index(ctx, "e32-aarch32", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +159,7 @@ func checkMigrationFromST1(t *testing.T, ctx context.Context, database *DB) {
 		t.Fatalf("existing approval changed during upgrade: %+v", release)
 	}
 	var count int
-	if err := database.pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count); err != nil || count != 4 {
-		t.Fatalf("schema_migrations has %d entries, want 4: %v", count, err)
+	if err := database.pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count); err != nil || count != 5 {
+		t.Fatalf("schema_migrations has %d entries, want 5: %v", count, err)
 	}
 }

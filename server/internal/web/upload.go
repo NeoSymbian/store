@@ -53,7 +53,7 @@ func (s *Site) uploadRelease(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		return s.workflow.UploadSIS(r.Context(), auth.Current(r).ID, id, file.FileName(), http.MaxBytesReader(w, file, sis.MaxPackage), input)
+		return s.workflow.UploadPackage(r.Context(), auth.Current(r).ID, id, file.FileName(), http.MaxBytesReader(w, file, sis.MaxPackage), input)
 	})
 }
 
@@ -123,7 +123,7 @@ func releaseParts(parts *multipart.Reader) (db.SISInput, *multipart.Part, error)
 			input.Proof = value
 		}
 	}
-	return input, nil, fmt.Errorf("%w: choose a SIS package", db.ErrReviewInvalid)
+	return input, nil, fmt.Errorf("%w: choose a .sis, .sisx or .npk package", db.ErrReviewInvalid)
 }
 
 func malformedUpload(err error) error {

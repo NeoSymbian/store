@@ -54,7 +54,7 @@ func checkWebPublication(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 	workflow := db.NewWorkflow(repo, blobs, key)
 	site := web.New(repo, workflow)
 	mux := http.NewServeMux()
-	mux.Handle("/", api.New(repo, blobs, key))
+	mux.Handle("/", api.New(repo, blobs, key, api.Options{}))
 	site.RegisterPublic(mux)
 	server := httptest.NewUnstartedServer(mux)
 	login, err := auth.New(auth.Config{Origin: "https://" + server.Listener.Addr().String(),

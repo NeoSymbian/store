@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/NeoSymbian/store/server/internal/catalog"
@@ -102,13 +103,16 @@ func (w *Workflow) RemoveMedia(ctx context.Context, githubID, id int64, slot str
 	})
 }
 
-func (w *Workflow) UploadSIS(ctx context.Context, githubID, id int64, filename string, source io.Reader, input SISInput) error {
+// UploadPackage stages a .sis, .sisx or .npk release. A classic package needs a redistribution proof (NS12); an .npk
+// must be signed by one of the uploader's registered keys and use their UIDs.
+func (w *Workflow) UploadPackage(ctx context.Context, githubID, id int64, filename string, source io.Reader, input SISInput) error {
+	npkUpload := strings.EqualFold(filepath.Ext(filename), ".npk")
 	if strings.TrimSpace(input.Source) == "" || len(input.Source) > 2048 ||
 		strings.TrimSpace(input.Licence) == "" || len(input.Licence) > 256 ||
 		len(input.Notes) > 256<<10 || len(input.Proof) > proofBytes ||
-		len(bytes.TrimSpace(input.Proof)) == 0 ||
+		(!npkUpload && len(bytes.TrimSpace(input.Proof)) == 0) ||
 		strings.ContainsRune(input.Source+input.Licence+input.Notes, 0) {
-		return fmt.Errorf("%w: provenance, licence, and proof are required within the size limits", ErrReviewInvalid)
+		return fmt.Errorf("%w: provenance, licence, and (for SIS) proof are required within the size limits", ErrReviewInvalid)
 	}
 	if err := w.writable(ctx, githubID, id); err != nil {
 		return err
@@ -118,9 +122,14 @@ func (w *Workflow) UploadSIS(ctx context.Context, githubID, id int64, filename s
 	}
 	defer func() { <-w.uploads }()
 	var attachErr error
-	err := catalog.WithPreparedSIS(source, filename, func(release catalog.PreparedRelease, original io.Reader) error {
+	err := catalog.WithPreparedPackage(source, filename, func(release catalog.PreparedRelease, original io.Reader) error {
 		release.Input = catalog.ReleaseInput{Source: input.Source, Licence: input.Licence, Notes: input.Notes}
 		release.Proof = input.Proof
+		if release.Format == "npk" {
+			if attachErr = w.checkSigner(ctx, githubID, release); attachErr != nil {
+				return attachErr
+			}
+		}
 		attachErr = w.attach(ctx, githubID, id, "package", release.Media(), original, &release)
 		return attachErr
 	})
@@ -131,6 +140,20 @@ func (w *Workflow) UploadSIS(ctx context.Context, githubID, id int64, filename s
 		return fmt.Errorf("%w: %w", ErrReviewInvalid, err)
 	}
 	return nil
+}
+
+// checkSigner refuses an .npk whose signing key or UIDs do not belong to the uploader.
+func (w *Workflow) checkSigner(ctx context.Context, githubID int64, release catalog.PreparedRelease) error {
+	return pgx.BeginFunc(ctx, w.db.pool, func(tx pgx.Tx) error {
+		_, owner, err := npkSigner(ctx, tx, release)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrReviewInvalid, err)
+		}
+		if owner != githubID {
+			return fmt.Errorf("%w: the package is signed by another developer's key", ErrReviewInvalid)
+		}
+		return nil
+	})
 }
 
 func stagedKey(owner int64, sha string) string { return fmt.Sprintf("st2/%d/%s", owner, sha) }
@@ -163,10 +186,20 @@ func (w *Workflow) attach(ctx context.Context, owner, id int64, slot string, med
 		if item.payload.Objects == nil {
 			item.payload.Objects = map[string]attachment{}
 		}
-		item.payload.Objects[slot] = attachment{Media: media, Staged: true}
 		if release != nil {
+			platform := "s60"
+			if release.Format == "npk" {
+				platform = "neo"
+			}
+			// A new listing takes the platform of its package; a published one keeps its own.
+			if item.base != "" && item.payload.Listing.Platform != platform {
+				return fmt.Errorf("%w: this listing is %s and takes %s packages", ErrReviewInvalid,
+					item.payload.Listing.Platform, map[string]string{"s60": "SIS", "neo": ".npk"}[item.payload.Listing.Platform])
+			}
+			item.payload.Listing.Platform = platform
 			item.payload.Release = release
 		}
+		item.payload.Objects[slot] = attachment{Media: media, Staged: true}
 		return setPayload(ctx, tx, item)
 	})
 }
