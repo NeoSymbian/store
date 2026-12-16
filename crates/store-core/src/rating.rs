@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Ratings and reviews (docs apps/store.md ST8, NS03, NS19): the device key, the signed rating the server's
+//! Ratings and reviews (docs apps/store.md ST8, NS03, NS20): the device key, the signed rating the server's
 //! `POST /v1/apps/{id}/rating` takes (server README "Ratings", `catalog.RatingMessage`), the reviews it serves, and
 //! the phone's own record of what it rated (a stars-only rating never shows in the server's review list).
 
