@@ -194,12 +194,12 @@ pub fn list(fs: &mut dyn Fs) -> Result<Vec<Record>> {
     Ok(out)
 }
 
-/// SISREGSRV's `IsSidPresent`: an installed package has an EXE with this SID.
+/// SISREG's `IsSidPresent`: an installed package has an EXE with this SID.
 pub fn sid_present(fs: &mut dyn Fs, sid: u32) -> Result<bool> {
     Ok(list(fs)?.iter().any(|r| r.sids.contains(&sid)))
 }
 
-/// SISREGSRV's `SidToFileName`: the installed EXE with this SID, on `drive` if given (b'A'..=b'Z').
+/// SISREG's `SidToFileName`: the installed EXE with this SID, on `drive` if given (b'A'..=b'Z').
 // shortcut: reads the candidate EXEs whole for their headers (records keep no SID per file); add `sid=<sid> <path>`
 // to the record if AppArc's scans get slow
 pub fn sid_file(fs: &mut dyn Fs, sid: u32, drive: Option<u8>) -> Result<Option<String>> {

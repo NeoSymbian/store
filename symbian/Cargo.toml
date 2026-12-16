@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# NEOINST.EXE, INSTCLI.EXE and SISREGSRV.EXE (later NEOSTORE.EXE): built only for targets/armv8a-neosymbian-eabi.json
+# NEOINST.EXE, INSTCLI.EXE and SISREG.EXE (later NEOSTORE.EXE): built only for targets/armv8a-neosymbian-eabi.json
 # with a pinned nightly (build-std), like neoui/symbian. The e32 pin must match neoui's: one e32 (it defines the global
 # allocator) per EXE across the ROM.
 [workspace]

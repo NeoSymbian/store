@@ -1,4 +1,4 @@
 # For NeoSymbian/build rust/exes.txt: copy these lines and target/armv8a-neosymbian-eabi/release/lib*.a into build/rust/.
 NEOINST.EXE    0xE0009002  libneoinst.a
 INSTCLI.EXE    0xE0009005  libinstcli.a
-SISREGSRV.EXE  0xE0009003  libsisreg.a
+SISREG.EXE     0xE0009003  libsisreg.a

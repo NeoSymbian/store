@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! SISREGSRV.EXE (0xE0009003, docs apps/store.md "ST7 contracts"): `!SisRegistryServer`, the part of the 2010 SIS
+//! SISREG.EXE (0xE0009003, docs apps/store.md "ST7 contracts"): `!SisRegistryServer`, the part of the 2010 SIS
 //! registry that AppArc's SID checker asks before it lists an app registered on a drive that is neither the system
 //! drive nor the ROM (appsupport `aplappregfinder.cpp`; SWI's `swisidchecker` ECOM plug-in, through
 //! `sisregistryclient.dll`): `IsSidPresent` and `SidToFileName`, answered from NEOINST's package records. Every other

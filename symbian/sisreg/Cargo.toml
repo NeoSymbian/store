@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "sisreg"
-description = "SISREGSRV.EXE: the SIS registry's IsSidPresent/SidToFileName for AppArc's SID checker (NeoStore ST7)"
+description = "SISREG.EXE: the SIS registry's IsSidPresent/SidToFileName for AppArc's SID checker (NeoStore ST7)"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
