@@ -132,8 +132,8 @@ enum Act {
 enum Target {
     /// An `.npk`: its shell key.
     Neo(String),
-    /// A SIS: Classic apps' list (see [`open_target`]).
-    Classic,
+    /// A SIS, by its app's UID (the package UID; see [`open_target`]).
+    Classic(Option<u32>),
 }
 
 /// What a shell dialog or Files is answering.
@@ -1295,20 +1295,24 @@ fn fill_action(ui: &StoreApp, st: &State) {
 fn target(a: Option<&Summary>) -> Option<Target> {
     let a = a?;
     if a.classic() {
-        Some(Target::Classic)
+        Some(Target::Classic(a.uid))
     } else {
         a.key.clone().map(Target::Neo)
     }
 }
 
-/// Open an installed app. A SIS app opens Classic apps' list: `ACTION_OPEN_ENTRY` (the way Settings opens one
-/// entry) is for Settings and Classic apps only (`apps::old_apps_client`), and CLASSIC.EXE takes no OPEN page.
-// shortcut: Classic apps' list, not the app itself; upgrade when CLASSIC.EXE takes an OPEN page with the UID (or
-// NEOSTORE's SID joins old_apps_client).
+/// Open an installed app. A SIS app opens through the legacy bridge by its UID (`ACTION_OPEN_ENTRY`, which the
+/// shell allows NeoStore since ST7); when the bridge doesn't list that UID (an app UID that differs from the package
+/// UID), Classic apps' list opens instead.
 fn open_target(app: &App, t: &Target) {
     let r = match t {
         Target::Neo(key) => app.open(key, 0, ""),
-        Target::Classic => app.open(neoui_proto::apps::CLASSIC, 0, ""),
+        Target::Classic(uid) => uid
+            .ok_or(-1)
+            .and_then(|u| {
+                app.settings_action_with(neoui_proto::ipc::ACTION_OPEN_ENTRY, &u.to_le_bytes())
+            })
+            .or_else(|_| app.open(neoui_proto::apps::CLASSIC, 0, "")),
     };
     if let Err(e) = r {
         dprintln!("store: open failed {}", e);
@@ -1517,7 +1521,7 @@ fn end_flow(app: &App, ui: &StoreApp, st: &mut State) {
                     .verified
                     .as_ref()
                     .filter(|v| v.sis())
-                    .map(|_| Target::Classic),
+                    .map(|v| Target::Classic(Some(v.uid))),
             };
             note(
                 app,
