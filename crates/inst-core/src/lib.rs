@@ -18,6 +18,7 @@ mod npksrc;
 mod plan;
 mod record;
 pub mod rom;
+pub mod swreg;
 mod txn;
 
 pub use approval::{
