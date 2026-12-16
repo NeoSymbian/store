@@ -16,6 +16,7 @@
 extern crate alloc;
 
 mod rate;
+mod report;
 mod work;
 
 use alloc::collections::{BTreeMap, VecDeque};
@@ -36,7 +37,7 @@ use neoapp::{App, AppEvent, Notification, Page, Query, open};
 use neoui_proto::Rect;
 use neoui_proto::ipc as proto;
 use slint::{ComponentHandle, Image};
-use store_core::catalog::{self, Filter, Installed, Only};
+use store_core::catalog::{self, Filter, Grade, Installed, Only};
 use store_core::flow::{Flow, Sheet, Step};
 use store_core::model::{Featured, parse_detail, parse_featured};
 use store_core::settings::{self, Settings};
@@ -133,6 +134,9 @@ enum Act {
     Rate(i32),
     PostRating,
     ResetKey,
+    Report,
+    SendReport,
+    CopyReportLink,
 }
 
 /// How an installed app is opened.
@@ -183,6 +187,8 @@ struct State {
     /// The filter sheet's choice, for Apps, Games and a category.
     only: Only,
     min_rating: f32,
+    /// Classic apps' grade (NS24).
+    grade: Grade,
     /// The app page: its detail (the summary alone until `/v1/apps/{id}` answers) and whether that answered.
     detail: Detail,
     loaded: bool,
@@ -209,6 +215,7 @@ struct State {
     kb: (bool, i32, i32),
     shown: Page,
     ratings: rate::Ratings,
+    reports: report::Reports,
 }
 
 fn run() -> Result<(), i32> {
@@ -250,6 +257,7 @@ fn run() -> Result<(), i32> {
         cat: (String::new(), Filter::default()),
         only: Only::All,
         min_rating: 0.0,
+        grade: Grade::Any,
         detail: Detail::default(),
         loaded: false,
         shots: Vec::new(),
@@ -268,6 +276,7 @@ fn run() -> Result<(), i32> {
         kb: (false, 0, 0),
         shown: Page::default(),
         ratings: rate::Ratings::default(),
+        reports: report::Reports::default(),
     };
     st.ratings = rate::Ratings::load(&st.fs);
     rate::fill(&ui, &st);
@@ -427,6 +436,9 @@ fn wire(ui: &StoreApp, acts: &Rc<RefCell<VecDeque<Act>>>) {
     on!(on_rate, |n: i32| Act::Rate(n));
     on!(on_post_rating, Act::PostRating);
     on!(on_reset_key, Act::ResetKey);
+    on!(on_report, Act::Report);
+    on!(on_send_report, Act::SendReport);
+    on!(on_copy_report_link, Act::CopyReportLink);
 }
 
 fn act_all(app: &App, ui: &StoreApp, st: &mut State, acts: &Rc<RefCell<VecDeque<Act>>>) {
@@ -579,14 +591,16 @@ fn act(app: &App, ui: &StoreApp, st: &mut State, a: Act) {
                 r if r >= 3.0 => 1,
                 _ => 0,
             });
+            s.set_filter_grade(Grade::ALL.iter().position(|g| *g == st.grade).unwrap_or(0) as i32);
             act(app, ui, st, Act::FilterCount);
             s.set_filter_open(true);
         }
         Act::FilterCount => {
-            let (only, min) = sheet_filter(ui);
+            let (only, min, grade) = sheet_filter(ui);
             let mut f = current_filter(ui, st);
             f.only = only;
             f.min_rating = min;
+            f.grade = grade;
             let n = f.apply(&st.index).len();
             s.set_filter_show(match n {
                 1 => "Show 1 app".into(),
@@ -594,9 +608,10 @@ fn act(app: &App, ui: &StoreApp, st: &mut State, a: Act) {
             });
         }
         Act::FilterApply => {
-            (st.only, st.min_rating) = sheet_filter(ui);
+            (st.only, st.min_rating, st.grade) = sheet_filter(ui);
             st.cat.1.only = st.only;
             st.cat.1.min_rating = st.min_rating;
+            st.cat.1.grade = st.grade;
             refill(ui, st);
         }
         Act::Install => {
@@ -696,6 +711,9 @@ fn act(app: &App, ui: &StoreApp, st: &mut State, a: Act) {
         Act::Rate(n) => rate::sheet(ui, st, n),
         Act::PostRating => rate::post(app, ui, st),
         Act::ResetKey => rate::ask_reset(app, st),
+        Act::Report => report::sheet(ui, st),
+        Act::SendReport => report::send(app, ui, st),
+        Act::CopyReportLink => report::copy(app, st),
     }
 }
 
@@ -839,6 +857,7 @@ fn poll(app: &App, ui: &StoreApp, st: &mut State) {
                 Err(e) => dprintln!("store: LIST failed {}", e),
             },
             Done::Posted(r) => rate::posted(app, ui, st, r),
+            Done::Reported(r) => report::reported(app, ui, st, r),
         }
     }
     if lists {
@@ -1129,6 +1148,7 @@ fn list_filter(st: &State, games: Option<bool>) -> Filter {
         games,
         only: st.only,
         min_rating: st.min_rating,
+        grade: st.grade,
         hide_classic: !st.settings.show_classic,
         ..Filter::default()
     }
@@ -1160,7 +1180,7 @@ fn current_filter(ui: &StoreApp, st: &State) -> Filter {
     }
 }
 
-fn sheet_filter(ui: &StoreApp) -> (Only, f32) {
+fn sheet_filter(ui: &StoreApp) -> (Only, f32, Grade) {
     let s = ui.global::<Store>();
     let only = match s.get_filter_only() {
         1 => Only::Neo,
@@ -1168,7 +1188,12 @@ fn sheet_filter(ui: &StoreApp) -> (Only, f32) {
         _ => Only::All,
     };
     let min = [0.0, 3.0, 4.0, 4.5][s.get_filter_rating().clamp(0, 3) as usize];
-    (only, min)
+    // NeoSymbian only: the grade chips are hidden and don't apply
+    let grade = match only {
+        Only::Neo => Grade::Any,
+        _ => Grade::ALL[s.get_filter_grade().clamp(0, 3) as usize],
+    };
+    (only, min, grade)
 }
 
 fn find<'a>(st: &'a State, id: &str) -> Option<&'a Summary> {
@@ -1320,6 +1345,7 @@ fn fill_action(ui: &StoreApp, st: &State) {
     s.set_action(act);
     s.set_progress(progress);
     s.set_can_open(target(Some(a)).is_some());
+    s.set_can_report(report::can(st));
     rate::fill(ui, st);
 }
 

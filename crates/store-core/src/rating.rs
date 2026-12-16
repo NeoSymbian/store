@@ -90,9 +90,13 @@ impl DeviceKey {
         format!("{}…{}", &h[..4], &h[60..])
     }
 
+    /// `msg`'s Ed25519 signature, in base64.
+    pub(crate) fn sign(&self, msg: &[u8]) -> String {
+        base64(self.0.sk.sign(msg, None).as_ref())
+    }
+
     /// The JSON body of `POST /v1/apps/{id}/rating`.
     pub fn rating_body(&self, r: &Rating) -> String {
-        let sig = self.0.sk.sign(r.message(), None);
         format!(
             "{{\"stars\":{},\"text\":{},\"version\":{},\"ts\":{},\"pubkey\":\"{}\",\"sig\":\"{}\"}}",
             r.stars,
@@ -100,7 +104,7 @@ impl DeviceKey {
             json::quote(&r.version),
             r.ts,
             base64(&self.public()),
-            base64(sig.as_ref()),
+            self.sign(&r.message()),
         )
     }
 }
