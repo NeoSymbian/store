@@ -446,6 +446,11 @@ func (w *Workflow) Revise(ctx context.Context, githubID, id int64) (int64, error
 // Submit serializes with operator imports and accepts only the author's latest
 // draft based on the current published listing.
 func (w *Workflow) Submit(ctx context.Context, githubID, id int64) error {
+	return w.submit(ctx, githubID, id, true)
+}
+
+// submit is Submit; limited applies the 20-a-day rate limit (the system developer's builds skip it, NS18).
+func (w *Workflow) submit(ctx context.Context, githubID, id int64, limited bool) error {
 	err := pgx.BeginFunc(ctx, w.db.pool, func(tx pgx.Tx) error {
 		if err := workflowLock(ctx, tx, importLock); err != nil {
 			return err
@@ -462,7 +467,7 @@ func (w *Workflow) Submit(ctx context.Context, githubID, id int64) error {
 			WHERE actor_id = $1 AND action = 'submit' AND created_at >= now() - interval '24 hours'`, githubID).Scan(&submittedToday); err != nil {
 			return err
 		}
-		if submittedToday >= 20 {
+		if limited && submittedToday >= 20 {
 			return fmt.Errorf("%w: retry after the submission rate limit resets", ErrReviewQuota)
 		}
 		if _, err := tx.Exec(ctx, "UPDATE st2_submissions SET status = 'pending', updated_at = now() WHERE id = $1", id); err != nil {

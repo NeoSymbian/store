@@ -54,8 +54,10 @@ func TestRefuses(t *testing.T) {
 		"zip bomb":       npktest.Build(good, []npktest.Entry{{Name: "sys/bin/TEST.EXE", Data: exe}, {Name: "big", Data: bomb}}, devKey),
 		"caps mismatch": npktest.Build(strings.Replace(good, `["NetworkServices"]`, `["NetworkServices","Location"]`, 1),
 			[]npktest.Entry{{Name: "sys/bin/TEST.EXE", Data: exe}}, devKey),
-		"uid outside the block": npktest.Simple(devKey, 0xE0001234, "tasks", "1.0.0", 1, "e32-aarch32"),
-		"unknown abi":           npktest.Simple(devKey, uid, "tasks", "1.0.0", 1, "arm64-linux"),
+		"uid outside the blocks": npktest.Simple(devKey, 0xE2001234, "tasks", "1.0.0", 1, "e32-aarch32"),
+		"bad protocol": npktest.Build(strings.Replace(good, "format = 1", "format = 1\n[requires]\nprotocol = \"1.x\"", 1),
+			[]npktest.Entry{{Name: "sys/bin/TEST.EXE", Data: exe}}, devKey),
+		"unknown abi": npktest.Simple(devKey, uid, "tasks", "1.0.0", 1, "arm64-linux"),
 		"bad target": npktest.Build(good+"[[file]]\nsrc = \"x.txt\"\ntarget = \"c:\\\\sys\\\\bin\\\\EKERN.EXE\"\nsha256 = \""+
 			hexSum("x")+"\"\n", []npktest.Entry{{Name: "sys/bin/TEST.EXE", Data: exe}, {Name: "x.txt", Data: []byte("x")}}, devKey),
 		"private of another sid": npktest.Build(good+"[[file]]\nsrc = \"x.txt\"\ntarget = \"!:\\\\private\\\\10003a3f\\\\x.txt\"\nsha256 = \""+
@@ -85,6 +87,21 @@ func TestAcceptsPrivateAndResourceFiles(t *testing.T) {
 	}
 	if len(pkg.Files) != 4 {
 		t.Fatalf("files %+v", pkg.Files)
+	}
+}
+
+// NeoSymbian's own apps keep their ROM UIDs (NS18); the store decides who may use the block.
+func TestSystemBlockAndProtocol(t *testing.T) {
+	const phone = 0xE0005001
+	exe := npktest.E32(phone, phone, 0, npktest.NetworkServices, 512)
+	m := npktest.Manifest(phone, "phone", "1.0.0", 2612161530, "e32-aarch32", exe, "")
+	m = strings.Replace(m, "format = 1", "format = 1\n[requires]\nprotocol = \"1.19\"", 1)
+	pkg, err := read(t, npktest.Build(m, []npktest.Entry{{Name: "sys/bin/TEST.EXE", Data: exe}}, devKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg.UID != phone || pkg.Protocol != "1.19" {
+		t.Fatalf("uid %#x protocol %q", pkg.UID, pkg.Protocol)
 	}
 }
 

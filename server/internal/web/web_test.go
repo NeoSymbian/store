@@ -40,7 +40,7 @@ func (f *fakeCatalogue) Categories(context.Context) ([]catalog.Category, error) 
 	return f.cats, nil
 }
 
-func (f *fakeCatalogue) Detail(context.Context, string) (catalog.Detail, error) {
+func (f *fakeCatalogue) Detail(context.Context, string, string) (catalog.Detail, error) {
 	return f.detail, f.err
 }
 

@@ -12,11 +12,11 @@ import (
 )
 
 const summaryColumns = `s.id, s.name, s.summary, s.kind, s.platform, s.category, s.icon,
-	s.package_uid, s.version, s.code, s.size, s.sha256, s.app_key, s.abi, s.format, s.rating, s.rating_count`
+	s.package_uid, s.version, s.code, s.size, s.sha256, s.app_key, s.abi, s.format, s.rating, s.rating_count, s.channel`
 
 func summaryFields(s *catalog.Summary) []any {
 	return []any{&s.ID, &s.Name, &s.Summary, &s.Kind, &s.Platform, &s.Category, &s.Icon,
-		&s.UID, &s.Version, &s.Code, &s.Size, &s.SHA256, &s.Key, &s.ABI, &s.Format, &s.Rating, &s.RatingCount}
+		&s.UID, &s.Version, &s.Code, &s.Size, &s.SHA256, &s.Key, &s.ABI, &s.Format, &s.Rating, &s.RatingCount, &s.Channel}
 }
 
 func scanSummary(row pgx.CollectableRow) (catalog.Summary, error) {
@@ -25,10 +25,10 @@ func scanSummary(row pgx.CollectableRow) (catalog.Summary, error) {
 	return s, err
 }
 
-// Index lists every listed app with the newest release this ABI and device can run ("" = any device).
-func (d *DB) Index(ctx context.Context, abi, device string) ([]catalog.Summary, error) {
-	rows, err := d.pool.Query(ctx, `SELECT `+summaryColumns+` FROM app_summaries($1, $2) s ORDER BY s.id COLLATE "C"`,
-		abi, device)
+// Index lists every listed app with the newest release the target can run.
+func (d *DB) Index(ctx context.Context, t catalog.Target) ([]catalog.Summary, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+summaryColumns+` FROM app_summaries($1, $2, $3, $4) s ORDER BY s.id COLLATE "C"`,
+		t.ABI, t.Device, channel(t.Channel), t.Protocol)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,16 @@ func (d *DB) Generation(ctx context.Context) (int64, error) {
 // Ping checks the database for /healthz.
 func (d *DB) Ping(ctx context.Context) error { return d.pool.Ping(ctx) }
 
-func (d *DB) Detail(ctx context.Context, id string) (catalog.Detail, error) {
+// channel maps anything but dev to stable.
+func channel(c string) string {
+	if c == catalog.ChannelDev {
+		return c
+	}
+	return catalog.ChannelStable
+}
+
+// Detail is a listing with its approved releases; channel dev adds the Dev releases (NS18).
+func (d *DB) Detail(ctx context.Context, id, ch string) (catalog.Detail, error) {
 	detail := catalog.Detail{
 		Releases:        []catalog.Release{},
 		Capabilities:    []string{},
@@ -54,8 +63,8 @@ func (d *DB) Detail(ctx context.Context, id string) (catalog.Detail, error) {
 	}
 	err := pgx.BeginTxFunc(ctx, d.pool, readSnapshot, func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx, `SELECT `+summaryColumns+`, a.licence, a.source_url, a.banner, d.id, d.name
-			FROM listed_app_summaries s JOIN apps a ON a.id = s.id JOIN developers d ON d.id = a.developer_id
-			WHERE s.id = $1`, id)
+			FROM app_summaries($3, '', $2, NULL) s JOIN apps a ON a.id = s.id JOIN developers d ON d.id = a.developer_id
+			WHERE s.id = $1`, id, channel(ch), catalog.DefaultABI)
 		err := row.Scan(append(summaryFields(&detail.Summary), &detail.Licence, &detail.SourceURL, &detail.Banner,
 			&detail.Developer.ID, &detail.Developer.Name)...)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -78,7 +87,7 @@ func (d *DB) Detail(ctx context.Context, id string) (catalog.Detail, error) {
 		if err != nil {
 			return err
 		}
-		detail.Releases, err = listedReleases(ctx, tx, id)
+		detail.Releases, err = listedReleases(ctx, tx, id, channel(ch))
 		if err != nil {
 			return err
 		}

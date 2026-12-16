@@ -47,6 +47,7 @@
   <p class="nav-group">Admin</p>
   <a href="/console/review" {{if eq .Nav "queue"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-flag"/></svg>Review queue</a>
   <a href="/console/developers" {{if eq .Nav "developers"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-user"/></svg>Developers</a>
+  {{if .Owner}}<a href="/console/dev" {{if eq .Nav "dev"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-refresh"/></svg>Dev releases</a>{{end}}
   {{end}}
 </nav>
 {{end}}

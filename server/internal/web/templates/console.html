@@ -400,6 +400,21 @@
 {{template "foot" .}}
 {{end}}
 
+{{define "dev-releases"}}
+{{template "head" .}}
+<div class="page-head"><div><h1>Dev releases</h1><p class="muted">Approved releases on the Dev channel that are newer than the app's Stable one. Phones with Development updates on already have them; Promote to Stable sends one to every phone.</p></div></div>
+<section class="panel">
+  {{if .Data}}<div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">App</th><th scope="col">Version</th><th scope="col">Code</th><th scope="col">ABI</th><th scope="col">Approved</th><th scope="col"></th></tr></thead>
+    <tbody>{{range .Data}}<tr>
+      <td><a href="/apps/{{.App}}"><strong>{{.App}}</strong></a></td><td>{{.Version}}</td><td>{{.Code}}</td><td>{{.ABI}}</td><td>{{.Approved.Format "2006-01-02 15:04"}}</td>
+      <td class="end"><form method="post" action="/console/dev/promote"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="app" value="{{.App}}"><input type="hidden" name="abi" value="{{.ABI}}"><input type="hidden" name="code" value="{{.Code}}"><button class="button">Promote to Stable</button></form></td>
+    </tr>{{end}}</tbody>
+  </table></div>{{else}}<p class="muted">No Dev release is waiting. Builds publish here with <code>neo publish</code>.</p>{{end}}
+</section>
+{{template "foot" .}}
+{{end}}
+
 {{define "developers"}}
 {{template "head" .}}
 <div class="page-head"><div><h1>Developers</h1><p class="muted">{{len .Data}} console accounts</p></div></div>
