@@ -37,6 +37,8 @@ pub struct Summary {
     pub sha256: String,
     /// `npk`, `sis` or `sisx`.
     pub format: String,
+    /// The shell's key of an `.npk` app (what OPEN takes), if it has one.
+    pub key: Option<String>,
     /// The developer's name: only `/v1/apps/{id}` carries it (the index doesn't); `""` until known.
     pub developer: String,
 }
@@ -136,6 +138,7 @@ impl Summary {
             size: v.u64("size").unwrap_or(0),
             sha256: v.text("sha256"),
             format: v.text("format"),
+            key: opt(v, "key"),
             developer: v
                 .get("developer")
                 .map(|d| d.text("name"))
