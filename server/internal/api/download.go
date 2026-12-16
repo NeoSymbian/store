@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strconv"
@@ -60,8 +61,26 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("ETag", `"`+digest+`"`)
 
-	writer := downloadWriter{w, http.NewResponseController(w)}
-	http.ServeContent(writer, singleRangeRequest(r, size), "", time.Time{}, content)
+	writer := &downloadWriter{ResponseWriter: w, controller: http.NewResponseController(w)}
+	served := singleRangeRequest(r, size)
+	http.ServeContent(writer, served, "", time.Time{}, content)
+	if r.Method == http.MethodGet && (writer.status == http.StatusOK ||
+		(writer.status == http.StatusPartialContent && rangeFromStart(served.Header.Get("Range")))) {
+		// After the response: the client may be gone, but its download start still counts.
+		countCtx, done := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		defer done()
+		if err := s.repo.CountDownload(countCtx, digest); err != nil {
+			slog.Warn("count download", "sha256", digest, "error", err)
+		}
+	}
+}
+
+// rangeFromStart reports a single range that begins at byte 0: a new download, not a resume.
+// shortcut: counts download starts, not unique devices or completed installs; switch to device-signed install pings with the ST8 phone side.
+func rangeFromStart(header string) bool {
+	unit, spec, ok := strings.Cut(header, "=")
+	start, _, _ := strings.Cut(spec, "-")
+	return ok && strings.EqualFold(unit, "bytes") && strings.TrimSpace(start) == "0"
 }
 
 // ServeContent handles byte ranges and validators. ST1 supports one range per
@@ -101,21 +120,28 @@ func singleRangeRequest(r *http.Request, size int64) *http.Request {
 type downloadWriter struct {
 	http.ResponseWriter
 	controller *http.ResponseController
+	status     int
 }
 
-func (w downloadWriter) WriteHeader(status int) {
+func (w *downloadWriter) WriteHeader(status int) {
 	_ = w.refreshDeadline()
+	if w.status == 0 {
+		w.status = status
+	}
 	w.ResponseWriter.WriteHeader(status)
 }
 
-func (w downloadWriter) Write(data []byte) (int, error) {
+func (w *downloadWriter) Write(data []byte) (int, error) {
 	if err := w.refreshDeadline(); err != nil {
 		return 0, err
+	}
+	if w.status == 0 {
+		w.status = http.StatusOK
 	}
 	return w.ResponseWriter.Write(data)
 }
 
-func (w downloadWriter) refreshDeadline() error {
+func (w *downloadWriter) refreshDeadline() error {
 	err := w.controller.SetWriteDeadline(time.Now().Add(downloadIdleTimeout))
 	if errors.Is(err, http.ErrNotSupported) {
 		return nil

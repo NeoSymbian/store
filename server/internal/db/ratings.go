@@ -240,7 +240,7 @@ func (d *DB) SetRatingHidden(ctx context.Context, adminID int64, appID string, k
 
 // Updates returns, for each installed (uid, code), the newest approved release with a greater code that this ABI and
 // device can run.
-func (d *DB) Updates(ctx context.Context, abi, device string, installed []catalog.Installed) ([]catalog.Update, error) {
+func (d *DB) Updates(ctx context.Context, t catalog.Target, installed []catalog.Installed) ([]catalog.Update, error) {
 	updates := []catalog.Update{}
 	if len(installed) == 0 {
 		return updates, nil
@@ -255,18 +255,22 @@ func (d *DB) Updates(ctx context.Context, abi, device string, installed []catalo
 	}
 	rows, err := d.pool.Query(ctx, `SELECT DISTINCT ON (a.id) a.id, r.id, a.package_uid, r.code,
 		format('%s.%s.%s', r.major, r.minor, r.build), r.format, r.sha256, r.notes, r.licence, a.package_vendor,
-		b.size, r.requested_caps, r.approved_system_caps, r.abi, r.devices, r.approval_payload, r.approval_signature
+		b.size, r.requested_caps, r.approved_system_caps, r.abi, r.devices, r.approval_payload, r.approval_signature,
+		r.channel, COALESCE(array_to_string(r.min_protocol, '.'), '')
 		FROM releases r JOIN apps a ON a.id = r.app_id JOIN package_blobs b ON b.sha256 = r.sha256
 		WHERE a.status = 'listed' AND r.status = 'approved' AND a.package_uid = ANY ($1) AND r.abi = $2
 		  AND ($3 = '' OR cardinality(r.devices) = 0 OR $3 = ANY (r.devices))
-		ORDER BY a.id, r.code DESC`, uids, abi, device)
+		  AND (r.channel = 'stable' OR $4 = 'dev')
+		  AND ($5::integer[] IS NULL OR r.min_protocol IS NULL OR r.min_protocol <= $5)
+		ORDER BY a.id, r.code DESC`, uids, t.ABI, t.Device, channel(t.Channel), t.Protocol)
 	if err != nil {
 		return nil, err
 	}
 	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (catalog.Update, error) {
 		var u catalog.Update
 		err := row.Scan(&u.AppID, &u.ID, &u.UID, &u.Code, &u.Version, &u.Format, &u.SHA256, &u.Notes, &u.Licence,
-			&u.Vendor, &u.Size, &u.Capabilities, &u.SystemCaps, &u.ABI, &u.Devices, &u.Approval.Payload, &u.Approval.Signature)
+			&u.Vendor, &u.Size, &u.Capabilities, &u.SystemCaps, &u.ABI, &u.Devices, &u.Approval.Payload, &u.Approval.Signature,
+			&u.Channel, &u.Protocol)
 		u.Download = "/dl/" + u.SHA256
 		return u, err
 	})

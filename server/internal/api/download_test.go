@@ -70,20 +70,22 @@ func TestClassicDownloadRanges(t *testing.T) {
 		body         string
 		contentRange string
 		contentSize  string
+		counted      bool
 	}{
-		{"original", "GET", "", "", 200, "0123456789", "", "10"},
-		{"HEAD", "HEAD", "bytes=0-2", "", 200, "", "", "10"},
-		{"closed", "GET", "bytes=1-3", "", 206, "123", "bytes 1-3/10", "3"},
-		{"open", "GET", "bytes=7-", etag, 206, "789", "bytes 7-9/10", "3"},
-		{"suffix", "GET", "ByTes=-2", "", 206, "89", "bytes 8-9/10", "2"},
-		{"oversized suffix", "GET", "bytes=-50", "", 206, "0123456789", "bytes 0-9/10", "10"},
-		{"clamped end", "GET", "bytes=6-99", "", 206, "6789", "bytes 6-9/10", "4"},
-		{"no overlap", "GET", "bytes=10-", "", 416, "", "bytes */10", ""},
-		{"zero suffix", "GET", "bytes=-0", "", 416, "", "bytes */10", ""},
-		{"range mismatch", "GET", "bytes=7-", `"stale"`, 200, "0123456789", "", "10"},
-		{"weak validator", "GET", "bytes=7-", "W/" + etag, 200, "0123456789", "", "10"},
-		{"multipart", "GET", "bytes=1-3,7-9", "", 200, "0123456789", "", "10"},
-		{"unknown unit", "GET", "items=1-3", "", 200, "0123456789", "", "10"},
+		{"original", "GET", "", "", 200, "0123456789", "", "10", true},
+		{"HEAD", "HEAD", "bytes=0-2", "", 200, "", "", "10", false},
+		{"from start", "GET", "bytes=0-4", "", 206, "01234", "bytes 0-4/10", "5", true},
+		{"closed", "GET", "bytes=1-3", "", 206, "123", "bytes 1-3/10", "3", false},
+		{"open", "GET", "bytes=7-", etag, 206, "789", "bytes 7-9/10", "3", false},
+		{"suffix", "GET", "ByTes=-2", "", 206, "89", "bytes 8-9/10", "2", false},
+		{"oversized suffix", "GET", "bytes=-50", "", 206, "0123456789", "bytes 0-9/10", "10", false},
+		{"clamped end", "GET", "bytes=6-99", "", 206, "6789", "bytes 6-9/10", "4", false},
+		{"no overlap", "GET", "bytes=10-", "", 416, "", "bytes */10", "", false},
+		{"zero suffix", "GET", "bytes=-0", "", 416, "", "bytes */10", "", false},
+		{"range mismatch", "GET", "bytes=7-", `"stale"`, 200, "0123456789", "", "10", true},
+		{"weak validator", "GET", "bytes=7-", "W/" + etag, 200, "0123456789", "", "10", true},
+		{"multipart", "GET", "bytes=1-3,7-9", "", 200, "0123456789", "", "10", true},
+		{"unknown unit", "GET", "items=1-3", "", 200, "0123456789", "", "10", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -91,9 +93,13 @@ func TestClassicDownloadRanges(t *testing.T) {
 			req.Header.Set("Range", tc.rangeHeader)
 			req.Header.Set("If-Range", tc.ifRange)
 			recorder := httptest.NewRecorder()
+			before := len(repo.counted)
 			handler.ServeHTTP(recorder, req)
 			response := recorder.Result()
 			defer response.Body.Close()
+			if counted := len(repo.counted) > before; counted != tc.counted {
+				t.Errorf("counted a download = %v, want %v", counted, tc.counted)
+			}
 
 			if response.StatusCode != tc.status || response.Header.Get("Content-Range") != tc.contentRange {
 				t.Fatalf("status = %d, Content-Range = %q", response.StatusCode, response.Header.Get("Content-Range"))

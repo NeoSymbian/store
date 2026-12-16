@@ -106,7 +106,7 @@ func checkNPKAndRatings(t *testing.T, ctx context.Context, repo *db.DB, blobs *b
 	postForm(t, devClient, server.URL, draft+"/submit", devCSRF, nil, 303)
 
 	_, review := request(t, ownerClient, server.URL+"/console/review/"+tail, nil, 200)
-	for _, want := range []string{"Extracted .npk manifest", `name="cap" value="ReadDeviceData"`, hex.EncodeToString(devPub), "e32-aarch32"} {
+	for _, want := range []string{"Read from manifest.toml", `name="cap" value="ReadDeviceData"`, hex.EncodeToString(devPub), "e32-aarch32"} {
 		if !bytes.Contains(review, []byte(want)) {
 			t.Fatalf("review page lacks %q", want)
 		}

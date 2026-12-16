@@ -53,7 +53,7 @@ func TestReviewConcurrentDecisionAndInterveningCLIImport(t *testing.T) {
 	if !((a == nil && errors.Is(b, ErrReviewConflict)) || (b == nil && errors.Is(a, ErrReviewConflict))) {
 		t.Fatalf("concurrent decisions should publish once: %v and %v", a, b)
 	}
-	published, err := database.Detail(ctx, app.ID)
+	published, err := database.Detail(ctx, app.ID, "")
 	requireWorkflow(t, err)
 	if published.Name != "Reviewed title" {
 		t.Fatalf("review did not publish the listing edit: %+v", published)
@@ -69,7 +69,7 @@ func TestReviewConcurrentDecisionAndInterveningCLIImport(t *testing.T) {
 	if _, err := workflow.Revise(ctx, 100, stale); !errors.Is(err, ErrReviewConflict) {
 		t.Fatalf("stale resubmission should require a fresh draft: %v", err)
 	}
-	published, err = database.Detail(ctx, app.ID)
+	published, err = database.Detail(ctx, app.ID, "")
 	requireWorkflow(t, err)
 	if published.Name != "Intervening import" {
 		t.Fatalf("stale publication overwrote the CLI import: %+v", published)

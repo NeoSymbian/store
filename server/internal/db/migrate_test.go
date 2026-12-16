@@ -121,7 +121,7 @@ func checkMigrationFromST1(t *testing.T, ctx context.Context, database *DB) {
 		}
 	}
 
-	index, err := database.Index(ctx, "e32-aarch32", "")
+	index, err := database.Index(ctx, catalog.Target{ABI: "e32-aarch32"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func checkMigrationFromST1(t *testing.T, ctx context.Context, database *DB) {
 		index[0].UID != nil || index[0].Version != nil || index[0].SHA256 != nil {
 		t.Fatalf("existing app changed during upgrade: %+v", index)
 	}
-	detail, err := database.Detail(ctx, "old-app")
+	detail, err := database.Detail(ctx, "old-app", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func checkMigrationFromST1(t *testing.T, ctx context.Context, database *DB) {
 	if err != nil || media.Width != 10 || media.Size != 100 {
 		t.Fatalf("existing media changed during upgrade: %+v, %v", media, err)
 	}
-	withRelease, err := database.Detail(ctx, previousListing.ID)
+	withRelease, err := database.Detail(ctx, previousListing.ID, "")
 	if err != nil || len(withRelease.Releases) != 1 {
 		t.Fatalf("existing release changed during upgrade: %+v, %v", withRelease, err)
 	}
@@ -159,7 +159,7 @@ func checkMigrationFromST1(t *testing.T, ctx context.Context, database *DB) {
 		t.Fatalf("existing approval changed during upgrade: %+v", release)
 	}
 	var count int
-	if err := database.pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count); err != nil || count != 6 {
-		t.Fatalf("schema_migrations has %d entries, want 5: %v", count, err)
+	if err := database.pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count); err != nil || count != 9 {
+		t.Fatalf("schema_migrations has %d entries, want 9: %v", count, err)
 	}
 }

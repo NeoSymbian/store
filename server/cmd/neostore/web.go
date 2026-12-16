@@ -59,6 +59,8 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 	mux.Handle("GET /store-assets/store.css", webSurface)
 	mux.Handle("GET /store-assets/upload.js", webSurface)
 	mux.Handle("GET /store-assets/favicon.svg", webSurface)
+	mux.Handle("GET /store-assets/inter.ttf", webSurface)
+	mux.Handle("GET /store-assets/inter.ttf.license", webSurface)
 	if public {
 		mux.Handle("GET /{$}", webSurface)
 		mux.Handle("GET /apps/{slug}", webSurface)
@@ -72,6 +74,7 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 		if err != nil {
 			return nil, err
 		}
+		auth.Stylesheet = web.AssetURL("store.css")
 		login, err := auth.New(auth.Config{
 			Origin:       origin.String(),
 			ClientID:     os.Getenv("STORE_GITHUB_CLIENT_ID"),
@@ -91,6 +94,8 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 		protected := login.Guard(consoleRoutes)
 		mux.Handle("/console", protected)
 		mux.Handle("/console/", protected)
+		// Builds publish here with the package's own key, no session (NS18).
+		mux.Handle("POST /v1/dev/releases", site.MachineUpload(time.Now))
 	}
 	return mux, nil
 }
@@ -220,4 +225,22 @@ func uidRange(ctx context.Context, args []string) error {
 	}
 	fmt.Println(block)
 	return nil
+}
+
+// systemUIDs gives NeoSymbian's own UID block to the account that publishes the ROM apps (NS18).
+func systemUIDs(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("system-uids", flag.ContinueOnError)
+	id := flags.Int64("github-id", 0, "the system developer's numeric GitHub ID")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *id <= 0 || flags.NArg() != 0 {
+		return errors.New("usage: neostore admin system-uids --github-id ID")
+	}
+	repo, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer repo.Close()
+	return repo.GrantSystemUIDs(ctx, *id)
 }

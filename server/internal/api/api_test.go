@@ -28,6 +28,7 @@ import (
 type testRepo struct {
 	generation  int64
 	abi, device string
+	target      catalog.Target
 	ratings     []catalog.Rating
 	reports     int
 	installed   []catalog.Installed
@@ -37,10 +38,11 @@ type testRepo struct {
 	query       string
 	search      int
 	lookups     int
+	counted     []string
 }
 
-func (r *testRepo) Index(_ context.Context, abi, device string) ([]catalog.Summary, error) {
-	r.abi, r.device = abi, device
+func (r *testRepo) Index(_ context.Context, t catalog.Target) ([]catalog.Summary, error) {
+	r.abi, r.device, r.target = t.ABI, t.Device, t
 	return r.apps, nil
 }
 
@@ -70,12 +72,12 @@ func (r *testRepo) Reviews(_ context.Context, _, sort, _ string) (catalog.Review
 	return catalog.ReviewPage{Reviews: []catalog.Review{}}, nil
 }
 
-func (r *testRepo) Updates(_ context.Context, abi, device string, installed []catalog.Installed) ([]catalog.Update, error) {
-	r.abi, r.device, r.installed = abi, device, installed
+func (r *testRepo) Updates(_ context.Context, t catalog.Target, installed []catalog.Installed) ([]catalog.Update, error) {
+	r.abi, r.device, r.target, r.installed = t.ABI, t.Device, t, installed
 	return nil, nil
 }
 
-func (r *testRepo) Detail(_ context.Context, id string) (catalog.Detail, error) {
+func (r *testRepo) Detail(_ context.Context, id, _ string) (catalog.Detail, error) {
 	for _, app := range r.apps {
 		if app.ID == id {
 			return catalog.Detail{
@@ -114,6 +116,11 @@ func (r *testRepo) Download(_ context.Context, digest string) (catalog.PackageDo
 		return r.pkg, nil
 	}
 	return catalog.PackageDownload{}, catalog.ErrNotFound
+}
+
+func (r *testRepo) CountDownload(_ context.Context, digest string) error {
+	r.counted = append(r.counted, digest)
+	return nil
 }
 
 type testImages struct {

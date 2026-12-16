@@ -100,6 +100,8 @@ type Summary struct {
 	ABI         *string `json:"abi"`
 	Format      *string `json:"format"`
 	RatingCount int64   `json:"rating_count"`
+	// NS18: the channel of the release above ("dev" only in a Dev phone's index).
+	Channel *string `json:"channel"`
 }
 
 type Detail struct {

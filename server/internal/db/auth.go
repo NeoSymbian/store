@@ -37,6 +37,14 @@ func (d *DB) SaveSession(ctx context.Context, account auth.Account, token, previ
 			account.ID, account.Login); err != nil {
 			return err
 		}
+		var suspended bool
+		if err := tx.QueryRow(ctx, `SELECT suspended_at IS NOT NULL FROM console_accounts WHERE github_id = $1`,
+			account.ID).Scan(&suspended); err != nil {
+			return err
+		}
+		if suspended {
+			return auth.ErrSuspended
+		}
 		if len(previous) != 0 {
 			if _, err := tx.Exec(ctx, `DELETE FROM console_sessions WHERE token_hash = $1`, previous); err != nil {
 				return err
@@ -50,9 +58,10 @@ func (d *DB) SaveSession(ctx context.Context, account auth.Account, token, previ
 
 func (d *DB) Session(ctx context.Context, token []byte) (auth.Account, error) {
 	var account auth.Account
-	err := d.pool.QueryRow(ctx, `SELECT a.github_id, a.github_login FROM console_sessions s
-		JOIN console_accounts a ON a.github_id = s.github_id
-		WHERE s.token_hash = $1 AND s.expires_at > now()`, token).Scan(&account.ID, &account.Login)
+	err := d.pool.QueryRow(ctx, `SELECT a.github_id, a.github_login,
+			EXISTS(SELECT 1 FROM console_admins c WHERE c.github_id = a.github_id)
+		FROM console_sessions s JOIN console_accounts a ON a.github_id = s.github_id
+		WHERE s.token_hash = $1 AND s.expires_at > now() AND a.suspended_at IS NULL`, token).Scan(&account.ID, &account.Login, &account.Admin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return auth.Account{}, auth.ErrMissing
 	}
