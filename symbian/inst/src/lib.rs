@@ -50,14 +50,14 @@ impl Inst {
         path: &str,
         language: usize,
     ) -> Result<(SisSource, [u8; 32], Option<Approval>), Error> {
-        let lower = path.to_ascii_lowercase();
-        if !(lower.ends_with(".sis") || lower.ends_with(".sisx")) {
-            // shortcut: SIS only until ST5 adds .npk
-            return Err(Error::Source(KERR_NOT_SUPPORTED));
-        }
         let data = inst_core::fs::Fs::read(&mut self.fs, path)?;
         if data.len() > PACKAGE_MAX {
             return Err(Error::Source(-4)); // KErrNoMemory
+        }
+        // by content, not name: STOREGET's downloads are `<sha256>.pkg`
+        // shortcut: SIS only until ST5 adds .npk
+        if data.get(..4) != Some(&sis::SIS_UID1.to_le_bytes()[..]) {
+            return Err(Error::Source(KERR_NOT_SUPPORTED));
         }
         let installed: Vec<_> = inst_core::list(&mut self.fs)?
             .iter()
@@ -103,13 +103,14 @@ impl Inst {
         out += &format!("caps={caps}\n");
         let languages: Vec<String> = src.languages.iter().map(|l| format!("{l}")).collect();
         out += &format!(
-            "signer={}\nsha256={}\nlanguages={}\n",
+            "signer={}\nsha256={}\nsize={}\nlanguages={}\n",
             if approval.is_some() {
                 "store"
             } else {
                 "sideload"
             },
             inst_core::hex(&sha),
+            src.size(),
             languages.join(",")
         );
         for (index, _) in &p.texts {

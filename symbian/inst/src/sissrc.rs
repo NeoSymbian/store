@@ -63,6 +63,11 @@ fn flatten(r: &Resolved<'_>, files: &mut Vec<ResolvedFile>) {
 }
 
 impl SisSource {
+    /// The package file's size in bytes (VERIFY's `size=`).
+    pub fn size(&self) -> usize {
+        self.data.len()
+    }
+
     /// `installed`: (uid, version) of the installed packages. `choice`: the install language, its index in the
     /// package's languages + 1; 0 = the phone's (English, else the package's first).
     pub fn new(data: Vec<u8>, installed: &[(u32, (u16, u16, u32))], choice: usize) -> Result<Self> {
