@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
 	"strings"
 	"testing"
 
@@ -115,4 +116,21 @@ func FuzzRead(f *testing.F) {
 func hexSum(s string) string {
 	d := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(d[:])
+}
+
+// testdata/npk-pack.npk is crates/npk's npk-pack output (seed 0x11 × 32): the Rust packer and this reader agree.
+func TestReadsNPKPackOutput(t *testing.T) {
+	data, err := os.ReadFile("testdata/npk-pack.npk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := read(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x11}, 32)).Public().(ed25519.PublicKey)
+	if pkg.Key != "tasks" || pkg.UID != 0xE1000014 || pkg.Code != 2612161530 || pkg.Version != [3]uint32{1, 2, 3} ||
+		pkg.SignerKey != hex.EncodeToString(signer) || strings.Join(pkg.Capabilities, ",") != "NetworkServices,ReadUserData" {
+		t.Fatalf("npk-pack output read as %+v", pkg)
+	}
 }

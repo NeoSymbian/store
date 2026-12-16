@@ -12,3 +12,7 @@ inst-ipc = { path = "../inst-ipc" }
 ed25519-compact = { version = "2.6", default-features = false }
 sha1 = { version = "0.11", default-features = false }
 sha2 = { version = "0.11", default-features = false }
+npk = { path = "../npk" }
+
+[dev-dependencies]
+npk = { path = "../npk", features = ["pack"] }

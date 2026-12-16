@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NEOINST.EXE (0xE0009002, docs apps/store.md ST6): the resident installer server, the only writer of `\sys\bin`,
-//! `\resource` and the package records. Serves inst-ipc 1.0 (`inst_ipc`): VERIFY and LIST to anyone, INSTALL and
-//! UNINSTALL only to the trusted apps (NEOSTORE, Files, Settings, INSTCLI), which ask the user first.
+//! `\resource` and the package records. Serves inst-ipc 1.0 (`inst_ipc`): VERIFY and LIST to anyone, INSTALL,
+//! UNINSTALL and REMOVE_UPDATE only to the trusted apps (NEOSTORE, Files, Settings, INSTCLI), which ask the user first.
+//! Installs SIS files, and `.npk` system updates of the apps the ROM has (NS18, ST13): those close the app through
+//! the shell first (neoui 1.25 `ACTION_UPDATE_HOLD`).
 #![no_std]
 extern crate alloc;
 
@@ -10,16 +12,17 @@ mod sissrc;
 mod ui;
 
 use alloc::format;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::ControlFlow;
 use core::pin::pin;
-use e32::ipc::TVersion;
+use e32::ipc::{Session, TVersion};
 use e32::rt::{self, Either};
 use e32::server::{self, Message, Server, Service};
 use e32::{dprintln, fs};
 use efs::Efs;
-use inst_core::{Approval, Error, Recovery, Source};
+use inst_core::{Approval, Error, NpkSource, Problem, Recovery, Source, SystemUpdate};
 use inst_ipc::{flag, op, phase};
 use neoui_proto::ipc::AppEvent;
 use sissrc::SisSource;
@@ -36,8 +39,32 @@ const PACKAGE_MAX: usize = 64 << 20;
 // drop it from this list once Files and NEOSTORE ask the user (ST7/ST10)
 const TRUSTED: [u32; 4] = [0xE000_9001, 0xE000_9005, 0xE000_6001, 0xE000_2007];
 
+/// A package NEOINST reads: SIS, or an `.npk` system update.
+enum Pkg {
+    Sis(SisSource),
+    Npk(NpkSource),
+}
+
+impl Pkg {
+    fn src(&mut self) -> &mut dyn Source {
+        match self {
+            Pkg::Sis(s) => s,
+            Pkg::Npk(n) => n,
+        }
+    }
+
+    fn system(&self) -> Option<SystemUpdate> {
+        match self {
+            Pkg::Sis(_) => None,
+            Pkg::Npk(n) => Some(n.system_update(inst_core::SYSTEM_KEYS)),
+        }
+    }
+}
+
 struct Inst {
     fs: Efs,
+    /// The shell's session and protocol version (None in a test image without the shell).
+    ui: Option<(Rc<Session>, (u8, u8))>,
     next_job: i32,
     /// Finished jobs: job, `phase << 8 | percent` or the error, until WATCH takes it.
     done: Vec<(i32, i32)>,
@@ -49,46 +76,128 @@ impl Inst {
         &mut self,
         path: &str,
         language: usize,
-    ) -> Result<(SisSource, [u8; 32], Option<Approval>), Error> {
+    ) -> Result<(Pkg, [u8; 32], Option<Approval>), Error> {
         let data = inst_core::fs::Fs::read(&mut self.fs, path)?;
         if data.len() > PACKAGE_MAX {
             return Err(Error::Source(-4)); // KErrNoMemory
         }
-        // by content, not name: STOREGET's downloads are `<sha256>.pkg`
-        // shortcut: SIS only until ST5 adds .npk
-        if data.get(..4) != Some(&sis::SIS_UID1.to_le_bytes()[..]) {
-            return Err(Error::Source(KERR_NOT_SUPPORTED));
-        }
-        let installed: Vec<_> = inst_core::list(&mut self.fs)?
-            .iter()
-            .map(|r| (r.uid, r.version))
-            .collect();
         let sha = inst_core::sha256(&data);
-        let src = SisSource::new(data, &installed, language)?;
-        let approval = inst_core::find_approval(&mut self.fs, src.meta().uid, &sha);
-        Ok((src, sha, approval))
+        // by content, not name: STOREGET's downloads are `<sha256>.pkg`
+        let pkg = if data.starts_with(b"PK\x03\x04") {
+            let src = NpkSource::new(&data)?;
+            // shortcut: an .npk only updates a ROM app (NS18) until ST5 installs third-party .npk files
+            if inst_core::rom_stub(&mut self.fs, src.meta().uid)?.is_none() {
+                return Err(Error::Source(KERR_NOT_SUPPORTED));
+            }
+            Pkg::Npk(src)
+        } else if data.get(..4) == Some(&sis::SIS_UID1.to_le_bytes()[..]) {
+            let installed: Vec<_> = inst_core::list(&mut self.fs)?
+                .iter()
+                .map(|r| (r.uid, r.version))
+                .collect();
+            Pkg::Sis(SisSource::new(data, &installed, language)?)
+        } else {
+            return Err(Error::Source(KERR_NOT_SUPPORTED));
+        };
+        let uid = match &pkg {
+            Pkg::Sis(s) => s.meta().uid,
+            Pkg::Npk(n) => n.meta().uid,
+        };
+        let approval = inst_core::find_approval(&mut self.fs, uid, &sha);
+        Ok((pkg, sha, approval))
+    }
+
+    /// The plan for `pkg`, with the shell's protocol checked against the `.npk`'s `[requires] protocol`.
+    fn plan(
+        &mut self,
+        pkg: &mut Pkg,
+        drive: u8,
+        granted: u64,
+        approval: Option<&Approval>,
+    ) -> Result<inst_core::Plan, Error> {
+        let system = pkg.system();
+        let mut p = inst_core::plan_system(
+            pkg.src(),
+            &mut self.fs,
+            drive,
+            granted,
+            approval,
+            false,
+            system,
+        )?;
+        if let (Pkg::Npk(n), Some((_, shell))) = (&*pkg, &self.ui)
+            && let Some(want) = &n.npk.manifest.protocol
+        {
+            let mut v = want.split('.').map(str::parse::<u8>);
+            match (v.next(), v.next()) {
+                (Some(Ok(major)), Some(Ok(minor))) if (major, minor) <= *shell => {}
+                _ => p.problems.push(Problem::Protocol(want.clone())),
+            }
+        }
+        Ok(p)
+    }
+
+    /// Closes the apps `sids` through the shell and keeps them closed (neoui 1.25); an older shell can't, so their
+    /// files change under them as before.
+    fn hold(&self, sids: &[u32]) -> Result<(), Error> {
+        let Some((ui, shell)) = &self.ui else {
+            return Ok(());
+        };
+        if *shell < (1, 25) {
+            return Ok(());
+        }
+        for &sid in sids {
+            // the shell quits it, and kills it after its 3 s grace: wait a little longer than that
+            let mut tries = 0;
+            loop {
+                match ui::update(ui, ui::ACTION_UPDATE_HOLD, sid) {
+                    Ok(_) | Err(-1) => break, // closed, or not an app the shell starts (a helper EXE)
+                    Err(-14) if tries < 50 => {
+                        tries += 1;
+                        e32::time::sleep(100_000);
+                    }
+                    Err(e) => {
+                        dprintln!("neoinst: the shell can't close {:08x} ({})", sid, e);
+                        self.release(sids);
+                        return Err(Error::Source(e));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn release(&self, sids: &[u32]) {
+        if let Some((ui, shell)) = &self.ui
+            && *shell >= (1, 25)
+        {
+            for &sid in sids {
+                let _ = ui::update(ui, ui::ACTION_UPDATE_RELEASE, sid);
+            }
+        }
     }
 
     /// VERIFY's `key=value` summary: what it is, what it needs, and why it can't install.
     fn verify(&mut self, path: &str) -> Result<String, Error> {
-        let (mut src, sha, approval) = self.source(path, 0)?;
-        let p = inst_core::plan(
-            &mut src,
-            &mut self.fs,
-            b'C',
-            inst_core::USER_CAPS,
-            approval.as_ref(),
-            false,
-        )?;
-        let m = src.meta();
+        let (mut pkg, sha, approval) = self.source(path, 0)?;
+        let p = self.plan(&mut pkg, b'C', inst_core::USER_CAPS, approval.as_ref())?;
+        let kind = match pkg {
+            Pkg::Sis(_) => "sis",
+            Pkg::Npk(_) => "npk",
+        };
+        let m = pkg.src().meta();
         let (ma, mi, b) = m.version;
         let mut out = format!(
-            "uid={:08x}\nname={}\nvendor={}\nversion={ma}.{mi}.{b}\nkind=sis\nfiles={}\n",
+            "uid={:08x}\nname={}\nvendor={}\nversion={ma}.{mi}.{b}\nkind={}\nfiles={}\n",
             m.uid,
             m.name,
             m.vendor,
+            kind,
             p.copies.len()
         );
+        if p.code != 0 {
+            out += &format!("code={}\n", p.code);
+        }
         if let Some(old) = &p.old {
             let (ma, mi, b) = old.version;
             out += &format!("installed={ma}.{mi}.{b}\n");
@@ -101,7 +210,13 @@ impl Inst {
             .collect::<Vec<_>>()
             .join(",");
         out += &format!("caps={caps}\n");
-        let languages: Vec<String> = src.languages.iter().map(|l| format!("{l}")).collect();
+        let (size, languages) = match &pkg {
+            Pkg::Sis(s) => (
+                s.size(),
+                s.languages.iter().map(|l| format!("{l}")).collect(),
+            ),
+            Pkg::Npk(n) => (n.size(), Vec::new()),
+        };
         out += &format!(
             "signer={}\nsha256={}\nsize={}\nlanguages={}\n",
             if approval.is_some() {
@@ -110,11 +225,11 @@ impl Inst {
                 "sideload"
             },
             inst_core::hex(&sha),
-            src.size(),
+            size,
             languages.join(",")
         );
         for (index, _) in &p.texts {
-            out += &format!("text={}\n", inst_core::text_line(&src.read(*index)?));
+            out += &format!("text={}\n", inst_core::text_line(&pkg.src().read(*index)?));
         }
         for problem in &p.problems {
             out += &format!("problem={problem}\n");
@@ -124,24 +239,25 @@ impl Inst {
 
     fn install(&mut self, path: &str, drive: u8, granted: u64, flags: u32) -> Result<(), Error> {
         let language = (flags >> flag::LANGUAGE_SHIFT & 0xFF) as usize;
-        let (mut src, _, approval) = self.source(path, language)?;
+        let (mut pkg, _, approval) = self.source(path, language)?;
         if approval.is_none() && flags & flag::ALLOW_SIDELOAD == 0 {
             dprintln!("neoinst: {}: no store approval", path);
             return Err(Error::Signature);
         }
-        let plan = inst_core::plan(
-            &mut src,
-            &mut self.fs,
-            drive,
-            granted,
-            approval.as_ref(),
-            false,
-        )?;
+        let plan = self.plan(&mut pkg, drive, granted, approval.as_ref())?;
         for problem in &plan.problems {
             dprintln!("neoinst: {}: {}", path, problem);
         }
+        if !plan.problems.is_empty() {
+            return Err(Error::Refused);
+        }
+        // the package's running apps close while their files change; the shell restarts a resident one
+        let sids = &plan.meta.shutdown_apps;
+        self.hold(sids)?;
         // shortcut: FileRun EXEs aren't started (FileText notes are VERIFY's `text=`; the caller shows them)
-        let rec = inst_core::apply(&plan, &mut src, &mut self.fs, &mut |_, _| {})?;
+        let r = inst_core::apply(&plan, pkg.src(), &mut self.fs, &mut |_, _| {});
+        self.release(sids);
+        let rec = r?;
         dprintln!(
             "neoinst: installed {:08x} {} on {}:",
             rec.uid,
@@ -152,16 +268,43 @@ impl Inst {
     }
 
     fn uninstall(&mut self, uid: u32) -> Result<(), Error> {
-        let rec = inst_core::uninstall(&mut self.fs, uid, &mut |_, _| {})?;
+        let sids = inst_core::read_record(&mut self.fs, uid)?.sids;
+        self.hold(&sids)?;
+        let r = inst_core::uninstall(&mut self.fs, uid, &mut |_, _| {});
+        self.release(&sids);
+        let rec = r?;
         dprintln!("neoinst: removed {:08x} {}", rec.uid, rec.name);
+        Ok(())
+    }
+
+    /// "Remove updates" (NS18): back to the ROM copy of a system app.
+    fn remove_update(&mut self, uid: u32) -> Result<(), Error> {
+        let sids = inst_core::read_record(&mut self.fs, uid)?.sids;
+        self.hold(&sids)?;
+        let r = inst_core::remove_update(&mut self.fs, uid, &mut |_, _| {});
+        self.release(&sids);
+        let rec = r?;
+        dprintln!(
+            "neoinst: {:08x} {} is back to its ROM copy",
+            rec.uid,
+            rec.name
+        );
         Ok(())
     }
 
     fn list(&mut self) -> Result<String, Error> {
         let mut out = String::new();
-        for r in inst_core::list(&mut self.fs)? {
+        let records = inst_core::list(&mut self.fs)?;
+        for r in &records {
             out += &r.list_line();
             out.push('\n');
+        }
+        // system apps without an update on C: (NS18)
+        for stub in inst_core::rom_stubs(&mut self.fs)? {
+            if !records.iter().any(|r| r.uid == stub.uid) {
+                out += &stub.list_line();
+                out.push('\n');
+            }
         }
         Ok(out)
     }
@@ -226,7 +369,7 @@ impl Service for Inst {
                 let r = self.list();
                 reply_text(msg, 0, r)
             }
-            op::INSTALL | op::UNINSTALL if !trusted => {
+            op::INSTALL | op::UNINSTALL | op::REMOVE_UPDATE if !trusted => {
                 dprintln!("neoinst: {:08x} may not install or remove", sid);
                 msg.complete(KERR_PERMISSION_DENIED)
             }
@@ -245,6 +388,11 @@ impl Service for Inst {
             },
             op::UNINSTALL => {
                 let r = self.uninstall(msg.int(0) as u32);
+                let job = self.job(r);
+                msg.complete(job)
+            }
+            op::REMOVE_UPDATE => {
+                let r = self.remove_update(msg.int(0) as u32);
                 let job = self.job(r);
                 msg.complete(job)
             }
@@ -282,6 +430,7 @@ fn main() -> i32 {
             Ok(f) => Efs(f),
             Err(e) => return e,
         },
+        ui: None,
         next_job: 0,
         done: Vec::new(),
     };
@@ -293,11 +442,25 @@ fn main() -> i32 {
     }
     // the memory card's stage folders; no card is fine
     let _ = inst_core::recover(&mut inst.fs, b"E");
+    // a newer image was flashed: drop older updates of its system apps before anything runs them. NEOINST is the
+    // shell's first resident and the next starts only once NEOINST connects, so they never see an old copy
+    match inst_core::reconcile(&mut inst.fs) {
+        Ok(dropped) => {
+            for uid in dropped {
+                dprintln!(
+                    "neoinst: the ROM's {:08x} is newer: its update is removed",
+                    uid
+                );
+            }
+        }
+        Err(e) => dprintln!("neoinst: reconcile failed ({})", e.code()),
+    }
     e32::process::rendezvous(0);
     let Ok(ui) = ui::connect() else {
         // a test image without the shell
         return serve(&server, &mut inst);
     };
+    inst.ui = Some((ui.clone(), ui::shell_version(&ui)));
     rt::block_on(async {
         let mut receive = pin!(server.receive());
         let mut event = pin!(ui::next_event(ui.clone()));
