@@ -99,6 +99,8 @@ pub enum Problem {
     SystemDrive,
     /// A system app's update must have a higher code than the ROM's and the installed update's.
     NotNewer,
+    /// The package needs a newer neoui protocol (`[requires] protocol`, `MAJOR.MINOR`) than the shell's.
+    Protocol(String),
 }
 
 /// What NEOINST knows of an `.npk` beyond [`Meta`] (NS18): its build code, and whether its developer key (the
@@ -155,6 +157,7 @@ impl fmt::Display for Problem {
                 f.write_str("built-in apps update on the phone's memory (C:) only")
             }
             Problem::NotNewer => f.write_str("this build of the built-in app is not newer"),
+            Problem::Protocol(p) => write!(f, "needs a newer system (protocol {p})"),
         }
     }
 }

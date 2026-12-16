@@ -67,6 +67,15 @@ impl NpkSource {
         Ok(NpkSource { npk, meta, items })
     }
 
+    /// The bytes the package installs (VERIFY's `size=`).
+    pub fn size(&self) -> usize {
+        let files = self.npk.manifest.files.iter();
+        files
+            .filter_map(|f| self.npk.entry(&f.src))
+            .map(<[u8]>::len)
+            .sum()
+    }
+
     /// What [`crate::plan_system`] needs: the build's code, and whether `keys` (NEOINST passes [`SYSTEM_KEYS`])
     /// holds the developer key that signed it.
     pub fn system_update(&self, keys: &[[u8; 32]]) -> SystemUpdate {

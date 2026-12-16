@@ -13,7 +13,7 @@ pub const SID: u32 = 0xE000_9002;
 /// The opcodes (`RMessage2::Function`).
 pub mod op {
     /// 0: package path (desc8, UTF-8). 1: reply buffer (desc8): the package summary as `key=value` lines
-    /// (`uid`, `name`, `vendor`, `version`, `kind` sis|npk, `caps`, `signer` store|sideload (store: a valid store
+    /// (`uid`, `name`, `vendor`, `version`, `kind` sis|npk, `code` (an `.npk`'s build code), `caps`, `signer` store|sideload (store: a valid store
     /// approval record was found for these bytes), `sha256` (hex), `languages` (the package's Symbian language codes,
     /// comma-separated, in package order), one `text=` line per FileText note in the phone's language (its newlines
     /// written as `\n`), and one `problem=` line per reason it can't be installed). Completes with the summary's
@@ -28,10 +28,15 @@ pub mod op {
     /// 0: package UID (int). Completes with a job id.
     pub const UNINSTALL: i32 = 4;
     /// 0: reply buffer (desc8): one line per installed package, `uid=… name=… version=… drive=… size=… source=…`
-    /// separated by `\n`. Completes with the length or `KErrOverflow` like VERIFY.
+    /// separated by `\n`. A system app (NS18) with no update on C: is listed from its ROM stub, `drive=Z size=0
+    /// source=rom`. Completes with the length or `KErrOverflow` like VERIFY.
     pub const LIST: i32 = 5;
     /// 0: job id. Stops a job that hasn't started copying; a copying job finishes or rolls back.
     pub const CANCEL: i32 = 6;
+    /// 0: package UID (int), a system app's (NS18). Removes its update from C: (its private data stays), so the
+    /// ROM copy runs again; the app is closed first. Completes with a job id; the job fails with `KErrNotFound`
+    /// when the ROM has no such app or no update is installed.
+    pub const REMOVE_UPDATE: i32 = 7;
 }
 
 /// INSTALL flags.
