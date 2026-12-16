@@ -3,12 +3,18 @@
 //! (Ed25519 over [`DOMAIN`] + the JSON payload) and the index's `X-Neo-Sig` (Ed25519 over the raw body). The caller
 //! decodes the base64; these take raw bytes.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::{Error, Result, cap_bit, unhex};
+use crate::fs::Fs;
+use crate::record::read_record;
+use crate::{Error, Result, cap_bit, hex, unhex};
 
 pub const DOMAIN: &[u8] = b"neostore-sis-approval-v1\0";
+
+/// Where NEOSTORE leaves a release's detached record for NEOINST, as `<sha256 hex>.json` (store.md "ST7 contracts").
+pub const APPROVALS: &str = "C:\\private\\e0009001\\approvals\\";
 
 /// The store's public keys: the current one and a second slot for rotation (store.md, "Packing and signing"). The
 /// first is store.neosymbian.org's (the API pod's `/signing/store.pub`, 2026-12-16).
@@ -43,6 +49,9 @@ pub struct Approval {
     pub uid: u32,
     /// The system capabilities store review approved (NS07), as cap bits.
     pub system_caps: u64,
+    /// The detached record, `{"payload":"<base64>","signature":"<base64>"}`: NEOINST keeps it in the package record
+    /// (NS16).
+    pub record: String,
 }
 
 /// Verifies `sig` over the payload with [`STORE_KEYS`], then that it is for this package (`uid`, and `sha256` of the
@@ -54,6 +63,89 @@ pub fn verify_approval(
     sha256: &[u8; 32],
 ) -> Result<Approval> {
     verify_with(STORE_KEYS, payload, sig, uid, sha256)
+}
+
+/// Checks a detached record as the store serves it (`/v1/apps/{id}`'s `approval`:
+/// `{"payload":"<base64>","signature":"<base64>"}`) for this package.
+pub fn check_record(record: &[u8], uid: u32, sha256: &[u8; 32]) -> Result<Approval> {
+    check_record_with(STORE_KEYS, record, uid, sha256)
+}
+
+/// The store's approval of this package: NEOSTORE's copy in [`APPROVALS`], else the one kept with the installed
+/// package (a side-load of the same bytes, NS16). `None`: a side-load.
+pub fn find_approval(fs: &mut dyn Fs, uid: u32, sha256: &[u8; 32]) -> Option<Approval> {
+    find_with(STORE_KEYS, fs, uid, sha256)
+}
+
+fn check_record_with(
+    keys: &[[u8; 32]],
+    record: &[u8],
+    uid: u32,
+    sha256: &[u8; 32],
+) -> Result<Approval> {
+    let (mut payload, mut sig) = (None, None);
+    for (key, value) in json::object(record).ok_or(Error::Corrupt)? {
+        match (key.as_str(), value) {
+            ("payload", json::Value::Str(s)) => payload = unbase64(&s),
+            ("signature", json::Value::Str(s)) => sig = unbase64(&s),
+            _ => {}
+        }
+    }
+    verify_with(
+        keys,
+        &payload.ok_or(Error::Corrupt)?,
+        &sig.ok_or(Error::Corrupt)?,
+        uid,
+        sha256,
+    )
+}
+
+fn find_with(keys: &[[u8; 32]], fs: &mut dyn Fs, uid: u32, sha256: &[u8; 32]) -> Option<Approval> {
+    let sidecar = fs.read(&format!("{APPROVALS}{}.json", hex(sha256))).ok();
+    let kept = read_record(fs, uid).ok().and_then(|r| r.approval);
+    sidecar
+        .into_iter()
+        .chain(kept.map(String::into_bytes))
+        .find_map(|r| check_record_with(keys, &r, uid, sha256).ok())
+}
+
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Standard base64 with padding (Go's `encoding/json` for `[]byte`).
+fn base64(data: &[u8]) -> String {
+    let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            s.push(if i <= c.len() {
+                BASE64[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    s
+}
+
+fn unbase64(s: &str) -> Option<Vec<u8>> {
+    let s = s.strip_suffix("==").or(s.strip_suffix('=')).unwrap_or(s);
+    if s.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for c in s.bytes() {
+        acc = (acc << 6 | BASE64.iter().position(|b| *b == c)? as u32) & 0xFFFF;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
 }
 
 /// Verifies the index's `X-Neo-Sig` over the exact body bytes.
@@ -96,6 +188,11 @@ pub(crate) fn verify_with(
         app_id: String::new(),
         uid: 0,
         system_caps: 0,
+        record: format!(
+            r#"{{"payload":"{}","signature":"{}"}}"#,
+            base64(payload),
+            base64(sig)
+        ),
     };
     let mut digest = None;
     for (key, value) in json::object(payload).ok_or(Error::Corrupt)? {
@@ -306,6 +403,10 @@ pub(crate) mod tests {
         let sha = sha256(b"pkg!");
         let p = payload(0xE100_0001, &sha, r#""ReadDeviceData","AllFiles""#);
         let a = verify_with(&keys, &p, &sign(&p), 0xE100_0001, &sha).unwrap();
+        assert_eq!(
+            check_record_with(&keys, a.record.as_bytes(), 0xE100_0001, &sha),
+            Ok(a.clone())
+        );
         assert_eq!(a.release_id, 12);
         assert_eq!(a.app_id, "x-plore");
         assert_eq!(a.system_caps, 1 << 4 | 1 << 11);
@@ -339,6 +440,100 @@ pub(crate) mod tests {
         assert_eq!(
             verify_with(&keys, &p, &sign(&p), 0xE100_0001, &sha),
             Err(Error::Corrupt)
+        );
+    }
+
+    /// NeoDebug 0.1.1's record as `/v1/apps/neodebug` served it (2026-12-16), with the store's key.
+    #[test]
+    fn live_record_checks() {
+        let rec = include_bytes!("../tests/data/approval-neodebug-0.1.1.json");
+        let sha = unhex::<32>("d5a90db4801600b6f8073cb396620b4d198d13453948be6de500c49afbc40643")
+            .unwrap();
+        let a = check_record(rec, 0xE000_8A68, &sha).unwrap();
+        assert_eq!(
+            (a.release_id, a.app_id.as_str(), a.system_caps),
+            (1, "neodebug", 0)
+        );
+        // the kept copy is the record itself, and checks again
+        assert_eq!(a.record.as_bytes(), rec);
+        assert_eq!(check_record(a.record.as_bytes(), 0xE000_8A68, &sha), Ok(a));
+        let mut other = sha;
+        other[31] ^= 1;
+        assert_eq!(check_record(rec, 0xE000_8A68, &other), Err(Error::Mismatch));
+        assert_eq!(check_record(rec, 0xE000_8A69, &sha), Err(Error::Mismatch));
+    }
+
+    #[test]
+    fn record_garbage() {
+        let sha = sha256(b"pkg!");
+        let p = payload(0xE100_0001, &sha, "");
+        let good = alloc::format!(
+            r#"{{"payload":"{}","signature":"{}"}}"#,
+            base64(&p),
+            base64(&sign(&p))
+        );
+        let keys = [*key().pk];
+        assert!(check_record_with(&keys, good.as_bytes(), 0xE100_0001, &sha).is_ok());
+        for bad in [
+            "",
+            "{",
+            r#"{"payload":"eyJ9"}"#,
+            r#"{"payload":"e$J9","signature":"AA=="}"#,
+            r#"{"payload":"eyJ9x","signature":"AA=="}"#,
+            r#"{"payload":1,"signature":"AA=="}"#,
+            "[]",
+        ] {
+            assert_eq!(
+                check_record_with(&keys, bad.as_bytes(), 0xE100_0001, &sha),
+                Err(Error::Corrupt),
+                "{bad}"
+            );
+        }
+        // valid base64 but not the signed bytes
+        let swapped = good.replace(&base64(&p)[..4], "AAAA");
+        assert_eq!(
+            check_record_with(&keys, swapped.as_bytes(), 0xE100_0001, &sha),
+            Err(Error::Signature)
+        );
+    }
+
+    #[test]
+    fn base64_round_trip() {
+        for n in 0..8 {
+            let d: Vec<u8> = (0..n).map(|i| (i * 77 + 3) as u8).collect();
+            assert_eq!(unbase64(&base64(&d)), Some(d));
+        }
+        assert_eq!(base64(b"hi!?"), "aGkhPw==");
+    }
+
+    #[test]
+    fn find_sidecar_then_kept_record() {
+        use crate::fs::MemFs;
+        use crate::record::{Record, tests::record};
+        let keys = [*key().pk];
+        let sha = sha256(b"pkg!");
+        let p = payload(0xE100_0001, &sha, "");
+        let good = verify_with(&keys, &p, &sign(&p), 0xE100_0001, &sha).unwrap();
+        let mut fs = MemFs::new();
+        assert_eq!(find_with(&keys, &mut fs, 0xE100_0001, &sha), None);
+        let sidecar = alloc::format!("{APPROVALS}{}.json", hex(&sha));
+        // a broken sidecar is no approval
+        fs.put(&sidecar, b"{}");
+        assert_eq!(find_with(&keys, &mut fs, 0xE100_0001, &sha), None);
+        fs.put(&sidecar, good.record.as_bytes());
+        assert_eq!(
+            find_with(&keys, &mut fs, 0xE100_0001, &sha),
+            Some(good.clone())
+        );
+        // NEOSTORE's copy gone: the installed package's copy still approves the same bytes, not others
+        fs.files.clear();
+        let mut r = record();
+        r.approval = Some(good.record.clone());
+        fs.put(&Record::path(r.uid), r.to_text().as_bytes());
+        assert_eq!(find_with(&keys, &mut fs, 0xE100_0001, &sha), Some(good));
+        assert_eq!(
+            find_with(&keys, &mut fs, 0xE100_0001, &sha256(b"other")),
+            None
         );
     }
 

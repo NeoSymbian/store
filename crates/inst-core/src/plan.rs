@@ -38,6 +38,8 @@ pub struct Plan {
     pub drive: u8,
     /// Installed with the store's approval.
     pub store: bool,
+    /// The store's approval record, kept in the package record (NS16).
+    pub approval: Option<String>,
     /// The capabilities the package's EXEs and DLLs may have: granted user ones + approved system ones.
     pub caps: u64,
     pub copies: Vec<Copy>,
@@ -210,6 +212,7 @@ pub fn plan(
         meta,
         drive,
         store: approval.is_some(),
+        approval: approval.map(|a| a.record.clone()),
         copies: Vec::new(),
         hash_files: Vec::new(),
         runs: Vec::new(),
@@ -448,6 +451,7 @@ pub(crate) mod tests {
             app_id: "a".into(),
             uid: 0,
             system_caps: caps,
+            record: "{}".into(),
         }
     }
 
