@@ -172,7 +172,7 @@ func checkWebPublication(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 	suspendPath := fmt.Sprintf("/console/developers/%d/suspend", developer)
 	postForm(t, ownerClient, server.URL, suspendPath, ownerCSRF, url.Values{"action": {"suspend"}}, 400)
 	postForm(t, ownerClient, server.URL, fmt.Sprintf("/console/developers/%d/suspend", owner), ownerCSRF,
-		url.Values{"action": {"suspend"}, "note": {"self"}}, 400)
+		url.Values{"action": {"suspend"}, "note": {"self"}}, 403)
 	postForm(t, ownerClient, server.URL, suspendPath, ownerCSRF, url.Values{"action": {"suspend"}, "note": {"Spam uploads"}}, 303)
 	request(t, developerClient, server.URL+"/console/", nil, 303)
 	if _, list := request(t, ownerClient, server.URL+"/console/developers", nil, 200); !bytes.Contains(list, []byte("Suspended")) {
