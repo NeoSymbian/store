@@ -147,7 +147,7 @@ func (w *Workflow) list(ctx context.Context, query string, args ...any) ([]Submi
 const queueProjection = `payload - 'Release' - 'Objects' ||
 	jsonb_build_object('HasRelease', COALESCE(payload->'Release' <> 'null'::jsonb, false),
 		'Release', CASE WHEN jsonb_typeof(payload->'Release') = 'object'
-			THEN payload->'Release' - 'Metadata' - 'Proof' ELSE 'null'::jsonb END)`
+			THEN (payload->'Release') - 'Metadata' - 'Proof' ELSE 'null'::jsonb END)`
 
 func (w *Workflow) Mine(ctx context.Context, githubID int64) ([]Submission, error) {
 	return w.list(ctx, `SELECT `+workflowColumns+`, `+queueProjection+` FROM st2_submissions
