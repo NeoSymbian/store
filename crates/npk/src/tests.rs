@@ -93,9 +93,12 @@ fn rom_stub_names_files_and_the_ceiling() {
 #[test]
 fn refuses_what_the_store_would() {
     type Spoil = fn(&mut Package);
-    let cases: [(&str, Spoil); 6] = [
+    let cases: [(&str, Spoil); 9] = [
         ("key", |p| p.key = "Phone".into()),
         ("version", |p| p.version = "1.0".into()),
+        ("version build", |p| p.version = "0.4.32768".into()),
+        ("version leading zero", |p| p.version = "0.04.1".into()),
+        ("version sha", |p| p.version = "0.4.1+abc1234".into()),
         ("protocol", |p| p.protocol = Some("1.x".into())),
         ("app", |p| p.app = Some("OTHER.EXE".into())),
         ("code", |p| p.code = 0),

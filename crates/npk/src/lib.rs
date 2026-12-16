@@ -242,13 +242,17 @@ impl Package {
                 "key must be 1-16 bytes of a-z, 0-9, '.', '_' or '-', starting with a letter",
             ));
         }
+        // the server's rule (internal/npk parseVersion): SIS/E32 ranges, no leading zeros
         let parts: Vec<&str> = self.version.split('.').collect();
-        if parts.len() != 3
-            || parts
-                .iter()
-                .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return Err(Error::Invalid("version must be major.minor.build"));
+        let fits = |(p, max): (&&str, u32)| {
+            p.bytes().all(|b| b.is_ascii_digit())
+                && !(p.len() > 1 && p.starts_with('0'))
+                && p.parse::<u32>().is_ok_and(|n| n <= max)
+        };
+        if parts.len() != 3 || !parts.iter().zip([127, 99, 32767]).all(fits) {
+            return Err(Error::Invalid(
+                "version must be major.minor.build, at most 127.99.32767",
+            ));
         }
         if self.code == 0
             || self.vendor.trim().is_empty()
