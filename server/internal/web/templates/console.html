@@ -400,7 +400,7 @@
   <div class="table-wrap"><table class="table">
     <thead><tr><th scope="col">Developer</th><th scope="col">Apps</th><th scope="col">Active keys</th><th scope="col">UID range</th><th scope="col">Last activity</th><th scope="col">Status</th></tr></thead>
     <tbody>{{range .Data}}<tr>
-      <td><a href="/console/developers/{{.ID}}"><strong>@{{.Login}}</strong></a><span class="sub"> · {{.ID}}</span></td>
+      <td><a href="/console/developers/{{.ID}}"><strong>@{{.Login}}</strong></a><span class="sub"> · {{.ID}}</span>{{if eq .ID $.UserID}} <span class="admin-chip">ADMIN</span>{{end}}</td>
       <td class="num">{{.Apps}}</td>
       <td class="num">{{.ActiveKeys}}</td>
       <td>{{range .Ranges}}<code>{{.}}</code> {{else}}—{{end}}</td>
@@ -416,10 +416,14 @@
 {{template "head" .}}
 {{$dev := .Data.Developer}}
 <p><a href="/console/developers">← Developers</a></p>
-<div class="page-head"><div><h1>@{{$dev.Login}}</h1>
+{{/* Admin pages are owner-only, so the viewer is the store's one admin. */}}
+<div class="page-head"><div><h1>@{{$dev.Login}}{{if eq $dev.ID $.UserID}} <span class="admin-chip">ADMIN</span>{{end}}</h1>
   <p class="muted">GitHub {{$dev.ID}} · {{$dev.Apps}} apps · {{$dev.ActiveKeys}} active keys{{range $dev.Ranges}} · <code>{{.}}</code>{{end}}</p></div>
   {{if $dev.SuspendedAt}}<span class="status suspended">Suspended {{$dev.SuspendedAt.Format "2006-01-02"}}</span>{{else}}<span class="status live">Active</span>{{end}}
 </div>
+{{if eq $dev.ID $.UserID}}
+<section class="panel stack"><h2>Store admin</h2><p class="hint">This account is the store owner, set by <code>STORE_GITHUB_OWNER_ID</code>. It reviews and signs releases and can't be suspended.</p></section>
+{{else}}
 <form class="panel stack" method="post" action="/console/developers/{{$dev.ID}}/suspend">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{if $dev.SuspendedAt}}
@@ -434,6 +438,7 @@
   <div><button name="action" value="suspend" class="button danger">Suspend</button></div>
   {{end}}
 </form>
+{{end}}
 <section class="panel stack">
   <h2>Signing keys</h2>
   {{if .Data.Keys}}<div class="table-wrap"><table class="table">

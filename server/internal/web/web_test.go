@@ -289,3 +289,21 @@ func TestAssetURLsCarryTheContentHash(t *testing.T) {
 		t.Fatalf("versioned stylesheet not served: %d", served.Code)
 	}
 }
+
+func TestDeveloperPageMarksTheAdminAndHidesSuspend(t *testing.T) {
+	view := developerPage{Developer: db.Developer{ID: 7, Login: "owner"}}
+	for _, entry := range []struct {
+		viewer      int64
+		admin, form bool
+	}{{viewer: 7, admin: true}, {viewer: 9, form: true}} {
+		rec := httptest.NewRecorder()
+		render(rec, http.StatusOK, "developer", page{Console: true, Admin: true, UserID: entry.viewer, Data: view})
+		body := rec.Body.String()
+		if got := strings.Contains(body, "Store admin"); got != entry.admin {
+			t.Errorf("viewer %d: Store admin shown = %v", entry.viewer, got)
+		}
+		if got := strings.Contains(body, `/console/developers/7/suspend`); got != entry.form {
+			t.Errorf("viewer %d: suspend form shown = %v", entry.viewer, got)
+		}
+	}
+}

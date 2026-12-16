@@ -124,6 +124,7 @@ type page struct {
 	CSRF    string
 	Login   string
 	Admin   bool
+	UserID  int64
 	Error   string
 	Data    any
 }

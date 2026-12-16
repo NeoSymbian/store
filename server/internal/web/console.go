@@ -150,7 +150,7 @@ func (s *Site) RegisterConsole(mux *http.ServeMux, login *auth.Auth) {
 // consolePage fills the page chrome; nav names the sidebar item to mark as current.
 func consolePage(r *http.Request, title, nav string, data any) page {
 	actor := auth.Current(r)
-	return page{Title: title, Console: true, Nav: nav, CSRF: actor.CSRF, Login: actor.Login, Admin: actor.Admin, Data: data}
+	return page{Title: title, Console: true, Nav: nav, CSRF: actor.CSRF, Login: actor.Login, Admin: actor.Admin, UserID: actor.ID, Data: data}
 }
 
 func (s *Site) dashboard(w http.ResponseWriter, r *http.Request) {
