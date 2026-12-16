@@ -3,6 +3,7 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/binary"
@@ -10,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"time"
 
 	"github.com/NeoSymbian/store/server/internal/catalog"
+	"github.com/NeoSymbian/store/server/internal/npk"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -30,6 +33,27 @@ func UploadMessage(sha [32]byte, channel string, ts int64) []byte {
 }
 
 // MachineResult says where an uploaded release went.
+// MachineSource is what a build says about the source of a package it publishes (`neo publish`, ST16): the SPDX
+// licence and the repository at the build's commit. Both are optional; a system app's first release needs them.
+type MachineSource struct {
+	Licence, URL string
+}
+
+// machineLicences are the licences NeoSymbian's own apps carry (CLAUDE.md: GPL-3.0 for Slint apps, else Apache-2.0).
+var machineLicences = map[string]bool{"GPL-3.0-only": true, "Apache-2.0": true}
+
+var machineSourceURL = regexp.MustCompile(`^https://github\.com/NeoSymbian/[a-z0-9-]+/tree/[0-9a-f]{40}$`)
+
+func (s MachineSource) check() error {
+	if s.Licence != "" && !machineLicences[s.Licence] {
+		return fmt.Errorf("%w: licence %q is not GPL-3.0-only or Apache-2.0", ErrReviewInvalid, s.Licence)
+	}
+	if s.URL != "" && !machineSourceURL.MatchString(s.URL) {
+		return fmt.Errorf("%w: the source must be https://github.com/NeoSymbian/<repo>/tree/<commit>", ErrReviewInvalid)
+	}
+	return nil
+}
+
 type MachineResult struct {
 	App        string `json:"app"`
 	Submission int64  `json:"submission"`
@@ -41,8 +65,11 @@ type MachineResult struct {
 // MachineRelease publishes an .npk sent by a build (`neo publish`), for the Dev channel. The package's own signing key
 // signs the upload, so a build needs no console session. The listing must already exist (its first release goes
 // through the console). The system developer's releases are approved at once; everyone else's wait for review.
-func (w *Workflow) MachineRelease(ctx context.Context, body io.Reader, channel string, ts int64, sig []byte, now time.Time) (MachineResult, error) {
+func (w *Workflow) MachineRelease(ctx context.Context, body io.Reader, channel string, ts int64, sig []byte, now time.Time, source MachineSource) (MachineResult, error) {
 	var result MachineResult
+	if err := source.check(); err != nil {
+		return result, err
+	}
 	if channel != catalog.ChannelDev {
 		return result, fmt.Errorf("%w: builds publish to the dev channel; promote to stable in the console", ErrReviewInvalid)
 	}
@@ -55,7 +82,7 @@ func (w *Workflow) MachineRelease(ctx context.Context, body io.Reader, channel s
 	defer func() { <-w.uploads }()
 	var stepErr error
 	err := catalog.WithPreparedPackage(body, "upload.npk", func(release catalog.PreparedRelease, original io.Reader) error {
-		result, stepErr = w.machineRelease(ctx, release, original, channel, ts, sig)
+		result, stepErr = w.machineRelease(ctx, release, original, channel, ts, sig, source)
 		return stepErr
 	})
 	if stepErr != nil {
@@ -67,7 +94,7 @@ func (w *Workflow) MachineRelease(ctx context.Context, body io.Reader, channel s
 	return result, nil
 }
 
-func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedRelease, original io.Reader, channel string, ts int64, sig []byte) (MachineResult, error) {
+func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedRelease, original io.Reader, channel string, ts int64, sig []byte, source MachineSource) (MachineResult, error) {
 	result := MachineResult{Code: release.Code,
 		Version: fmt.Sprintf("%d.%d.%d", release.Version[0], release.Version[1], release.Version[2])}
 	if release.Format != "npk" {
@@ -79,9 +106,14 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 		!ed25519.Verify(pub, UploadMessage([32]byte(sum), channel, ts), sig) {
 		return result, fmt.Errorf("%w: the upload signature does not match the package's signing key", ErrReviewInvalid)
 	}
+	system, err := w.db.SystemDeveloper(ctx)
+	if err != nil {
+		return result, err
+	}
 	var owner int64
 	var login, licence string
-	err := pgx.BeginFunc(ctx, w.db.pool, func(tx pgx.Tx) error {
+	listed := true
+	err = pgx.BeginFunc(ctx, w.db.pool, func(tx pgx.Tx) error {
 		var err error
 		if _, owner, err = npkSigner(ctx, tx, release); err != nil {
 			return fmt.Errorf("%w: %w", ErrReviewInvalid, err)
@@ -98,6 +130,10 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 		err = tx.QueryRow(ctx, `SELECT a.id, a.licence FROM apps a
 			JOIN st2_app_owners o ON o.app_id = a.id AND o.developer_id = a.developer_id
 			WHERE a.app_key = $1 AND o.github_id = $2`, release.Key, owner).Scan(&result.App, &licence)
+		if errors.Is(err, pgx.ErrNoRows) && owner == system && release.UID >= npk.SystemFirstUID && release.UID <= npk.SystemLastUID {
+			listed = false // a system app's first release makes its listing (ST16)
+			return nil
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: no listing of yours has the app key %q; publish its first release from the console",
 				ErrReviewNotFound, release.Key)
@@ -107,9 +143,11 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 	if err != nil {
 		return result, err
 	}
-	system, err := w.db.SystemDeveloper(ctx)
-	if err != nil {
-		return result, err
+	if !listed && (source.Licence == "" || source.URL == "") {
+		return result, fmt.Errorf("%w: a built-in app's first release needs its licence and source", ErrReviewInvalid)
+	}
+	if !listed {
+		result.App, licence = release.Key, source.Licence
 	}
 
 	id, err := w.CreateDraft(ctx, owner, login, result.App)
@@ -117,8 +155,16 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 		return result, err
 	}
 	result.Submission = id
+	if !listed {
+		if err := w.systemListing(ctx, owner, id, release, source); err != nil {
+			return result, w.discardAfter(ctx, owner, id, err)
+		}
+	}
 	release.Channel = channel
 	release.Input = catalog.ReleaseInput{Source: "neo publish (signed upload)", Licence: licence}
+	if source.URL != "" {
+		release.Input.Source = source.URL
+	}
 	release.Proof = []byte{} // NS12 proofs are for SIS; the column is NOT NULL
 	if release.Input.Licence == "" {
 		release.Input.Licence = "see the listing"
@@ -139,6 +185,29 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 	}
 	return result, nil
 }
+
+// systemListing fills a new built-in app's draft from its package (ST16): the English name and caption, the
+// "Built-in apps" category, the licence and source the build sent, and the package's icon.
+func (w *Workflow) systemListing(ctx context.Context, owner, id int64, release catalog.PreparedRelease, source MachineSource) error {
+	kind := "app"
+	if release.Group == "Games" {
+		kind = "game"
+	}
+	summary := release.Caption
+	if summary == "" {
+		summary = release.Name
+	}
+	err := w.SaveListing(ctx, owner, id, ListingEdit{Name: release.Name, Summary: summary,
+		Description: summary + "\n\nBuilt into NeoSymbian. This listing brings its updates.",
+		Category:    SystemCategory, Kind: kind, Licence: source.Licence, SourceURL: source.URL})
+	if err != nil || release.Icon == nil {
+		return err
+	}
+	return w.UploadMedia(ctx, owner, id, "icon", bytes.NewReader(release.Icon))
+}
+
+// SystemCategory holds the built-in apps' listings (migration 010).
+const SystemCategory = "system"
 
 // discardAfter drops a draft that a failed upload left behind, so it doesn't count against the draft quota.
 func (w *Workflow) discardAfter(ctx context.Context, owner, id int64, cause error) error {

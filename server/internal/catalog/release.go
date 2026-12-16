@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"archive/zip"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -82,6 +83,10 @@ type PreparedRelease struct {
 	Channel  string
 	// Set by review: the system capabilities the admin approved (NS07).
 	ApprovedSystemCaps []string
+	// .npk only: the English name, caption and group, and the [app] icon's bytes (nil = none), for a listing the
+	// store makes from the package (ST16).
+	Name, Caption, Group string
+	Icon                 []byte
 }
 
 func (r PreparedRelease) Media() Media {
@@ -104,11 +109,38 @@ func prepareNPK(r io.ReaderAt, size int64, digest string) (PreparedRelease, erro
 	for _, e := range pkg.Exes {
 		sids = append(sids, e.SID, e.UID3)
 	}
+	icon, err := npkEntry(r, size, pkg.Icon)
+	if err != nil {
+		return PreparedRelease{}, err
+	}
+	en := pkg.Texts["en"]
 	return PreparedRelease{
 		Format: "npk", SHA256: digest, Size: size, UID: pkg.UID, Version: pkg.Version, Vendor: pkg.Vendor,
 		Metadata: metadata, Capabilities: pkg.Capabilities, ABI: pkg.ABI, Devices: pkg.Devices, Code: pkg.Code,
 		Key: pkg.Key, SignerKey: pkg.SignerKey, SIDs: sids, Protocol: pkg.Protocol,
+		Name: en.Name, Caption: en.Caption, Group: en.Group, Icon: icon,
 	}, nil
+}
+
+// npkEntry reads one entry of a checked package (nil for name ""), at most MaxImageBytes.
+func npkEntry(r io.ReaderAt, size int64, name string) ([]byte, error) {
+	if name == "" {
+		return nil, nil
+	}
+	z, err := zip.NewReader(r, size)
+	if err != nil {
+		return nil, err
+	}
+	f, err := z.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, MaxImageBytes+1))
+	if err == nil && len(data) > MaxImageBytes {
+		err = fmt.Errorf("the package's icon is over %d bytes", MaxImageBytes)
+	}
+	return data, err
 }
 
 type Release struct {

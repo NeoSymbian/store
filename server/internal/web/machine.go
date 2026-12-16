@@ -20,6 +20,13 @@ import (
 // UploadHeader carries "<unix seconds>.<hex Ed25519 signature>" (db.UploadMessage) on a build's upload.
 const UploadHeader = "X-Neo-Upload"
 
+// LicenceHeader and SourceHeader say what a build publishes (ST16): the SPDX licence and
+// https://github.com/NeoSymbian/<repo>/tree/<commit>. A built-in app's first release makes its listing from them.
+const (
+	LicenceHeader = "X-Neo-Licence"
+	SourceHeader  = "X-Neo-Source"
+)
+
 // MachineUpload serves POST /v1/dev/releases?channel=dev: an .npk from a build, signed by the package's key (NS18).
 // It needs no console session, so it is registered beside the phone API.
 func (s *Site) MachineUpload(now func() time.Time) http.Handler {
@@ -33,7 +40,8 @@ func (s *Site) MachineUpload(now func() time.Time) http.Handler {
 			return
 		}
 		body := http.MaxBytesReader(w, r.Body, npk.MaxPackage)
-		result, err := s.workflow.MachineRelease(r.Context(), body, r.URL.Query().Get("channel"), ts, sig, now())
+		source := db.MachineSource{Licence: r.Header.Get(LicenceHeader), URL: r.Header.Get(SourceHeader)}
+		result, err := s.workflow.MachineRelease(r.Context(), body, r.URL.Query().Get("channel"), ts, sig, now(), source)
 		if err != nil {
 			status := reviewStatus(err)
 			message := err.Error()

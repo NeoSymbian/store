@@ -150,7 +150,7 @@ impl Inst {
             // the shell quits it, and kills it after its 3 s grace: wait a little longer than that
             let mut tries = 0;
             loop {
-                match ui::update(ui, ui::ACTION_UPDATE_HOLD, sid) {
+                match ui::update(ui, neoui_proto::ipc::ACTION_UPDATE_HOLD, sid) {
                     Ok(_) | Err(-1) => break, // closed, or not an app the shell starts (a helper EXE)
                     Err(-14) if tries < 50 => {
                         tries += 1;
@@ -172,7 +172,7 @@ impl Inst {
             && *shell >= (1, 25)
         {
             for &sid in sids {
-                let _ = ui::update(ui, ui::ACTION_UPDATE_RELEASE, sid);
+                let _ = ui::update(ui, neoui_proto::ipc::ACTION_UPDATE_RELEASE, sid);
             }
         }
     }

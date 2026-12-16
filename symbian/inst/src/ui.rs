@@ -41,10 +41,6 @@ pub fn shell_version(session: &Session) -> (u8, u8) {
         .map_or((1, 21), |v| (v.major, v.minor))
 }
 
-/// neoui 1.25 `SETTINGS_ACTION` 15/16 (store ST13); the constants are local until the neoui-proto pin has them.
-pub const ACTION_UPDATE_HOLD: i32 = 15;
-pub const ACTION_UPDATE_RELEASE: i32 = 16;
-
 /// `ACTION_UPDATE_HOLD`/`RELEASE` for the app with secure ID `sid`: 0, or the shell's error (`KErrInUse` while
 /// the app is still running).
 pub fn update(session: &Session, action: i32, sid: u32) -> Result<i32, i32> {

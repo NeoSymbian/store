@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -192,5 +194,81 @@ func checkSystemChannels(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 	}
 	if _, page = request(t, ownerClient, server.URL+"/console/dev", nil, 200); bytes.Contains(page, []byte("2612161000")) {
 		t.Fatal("a promoted release still waits on the Dev releases page")
+	}
+
+	// ST16: a built-in app's first build makes its listing ("Built-in apps", the licence and source the build sent,
+	// the package's icon) and goes to Dev at once; a second build reuses it.
+	const clockUID = 0xE0008001
+	var iconPNG bytes.Buffer
+	check(t, png.Encode(&iconPNG, image.NewNRGBA(image.Rect(0, 0, 512, 512))))
+	clock := func(version string, code uint64) []byte {
+		exe := npktest.E32(clockUID, clockUID, 0, npktest.NetworkServices, 700)
+		m := npktest.Manifest(clockUID, "clock", version, code, "e32-aarch32", exe, "[app]\nicon = \"icon.png\"\n")
+		return npktest.Build(m, []npktest.Entry{{Name: "sys/bin/TEST.EXE", Data: exe}, {Name: "icon.png", Data: iconPNG.Bytes()}}, sysKey)
+	}
+	const src = "https://github.com/NeoSymbian/datetime/tree/0123456789abcdef0123456789abcdef01234567"
+	sourced := func(pkg []byte, licence, source string, status int) db.MachineResult {
+		t.Helper()
+		ts := time.Now().Unix()
+		sum := sha256.Sum256(pkg)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/dev/releases?channel=dev", bytes.NewReader(pkg))
+		check(t, err)
+		req.Header.Set(web.UploadHeader, strconv.FormatInt(ts, 10)+"."+hex.EncodeToString(ed25519.Sign(sysKey, db.UploadMessage(sum, "dev", ts))))
+		req.Header.Set(web.LicenceHeader, licence)
+		req.Header.Set(web.SourceHeader, source)
+		resp, err := client.Do(req)
+		check(t, err)
+		defer resp.Body.Close()
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(resp.Body)
+		if resp.StatusCode != status {
+			t.Fatalf("clock upload = %d, want %d: %s", resp.StatusCode, status, buf.Bytes())
+		}
+		var result db.MachineResult
+		if status == http.StatusCreated {
+			check(t, json.Unmarshal(buf.Bytes(), &result))
+		}
+		return result
+	}
+	c1 := clock("0.1.40", 2612170900)
+	sourced(c1, "", "", 400)                                       // a first release needs its licence and source
+	sourced(c1, "MIT", src, 400)                                   // not one of ours
+	sourced(c1, "Apache-2.0", "https://example.com/datetime", 400) // not a NeoSymbian repo at a commit
+	if got := sourced(c1, "Apache-2.0", src, 201); got.Status != "approved" || got.App != "clock" {
+		t.Fatalf("first built-in release %+v", got)
+	}
+	detail := decode[catalog.Detail](t, get(t, client, server.URL+"/v1/apps/clock?channel=dev"))
+	if detail.Category != db.SystemCategory || detail.Licence != "Apache-2.0" || detail.SourceURL != src ||
+		detail.Icon == nil || detail.Texts["en"].Name != "Test app" || len(detail.Releases) != 1 || detail.Releases[0].Channel != "dev" {
+		t.Fatalf("built-in listing %+v", detail)
+	}
+	if code, _ := codeIn("?channel=dev"); code == 0 {
+		t.Fatal("the dev index lost Phone")
+	}
+	_, stableNow := signedIndex(t, client, server.URL, nil, storeKey)
+	if bytes.Contains(stableNow, []byte(`"clock"`)) {
+		t.Fatal("a Dev-only built-in app shows on Stable")
+	}
+	if got := sourced(clock("0.1.41", 2612171000), "", "", 201); got.App != "clock" || got.Status != "approved" {
+		t.Fatalf("second built-in release %+v", got)
+	}
+
+	// Another developer's unknown key still needs a console listing first.
+	otherKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x53}, 32))
+	postForm(t, otherClient, server.URL, "/console/keys", otherCSRF,
+		url.Values{"label": {"ci"}, "pubkey": {hex.EncodeToString(otherKey.Public().(ed25519.PublicKey))}}, 303)
+	theirs := npktest.Simple(otherKey, otherRanges[0].First, "theirs", "1.0.0", 2612171100, "e32-aarch32")
+	ts := time.Now().Unix()
+	sum := sha256.Sum256(theirs)
+	req, err = http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/dev/releases?channel=dev", bytes.NewReader(theirs))
+	check(t, err)
+	req.Header.Set(web.UploadHeader, strconv.FormatInt(ts, 10)+"."+hex.EncodeToString(ed25519.Sign(otherKey, db.UploadMessage(sum, "dev", ts))))
+	req.Header.Set(web.LicenceHeader, "Apache-2.0")
+	req.Header.Set(web.SourceHeader, src)
+	resp, err = client.Do(req)
+	check(t, err)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("another developer's first machine upload = %d, want 404", resp.StatusCode)
 	}
 }

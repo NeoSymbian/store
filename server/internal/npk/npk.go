@@ -139,6 +139,8 @@ type Package struct {
 	Capabilities []string        `json:"requested_caps"`
 	SignerKey    string          `json:"signer_key"`
 	Raw          map[string]any  `json:"manifest"`
+	// Icon is the zip entry [app] icon names ("" = none): the store listing's icon (ST16).
+	Icon string `json:"icon,omitempty"`
 }
 
 // Read checks a whole package: layout, manifest, file digests, E32 headers and the developer signature. It does not
@@ -234,6 +236,7 @@ func Read(r io.ReaderAt, size int64) (Package, error) {
 		}
 		listed[icon] = true
 	}
+	pkg.Icon = m.App.Icon
 	bySrc := map[string]int{}
 	for i, f := range m.File {
 		out := File{Target: f.Target, Op: f.Op}

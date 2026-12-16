@@ -9,9 +9,11 @@ use crate::{Error, Install, Item, Kind, Meta, Op, Result, Source, SystemUpdate};
 
 /// The system developer's keys (NS18): an `.npk` signed by one of these may update a system app the ROM has
 /// (`plan_system`). The current key and a slot for rotation, like [`crate::approval::STORE_KEYS`].
-// shortcut: empty until the system key is made on atlas (ST16, /DATA/dev/build/private/neosys.key); no system
-// update installs before its public half is added here
-pub const SYSTEM_KEYS: &[[u8; 32]] = &[];
+// The key's private half lives only on atlas (/DATA/dev/build/private/neosys.key, ST16).
+pub const SYSTEM_KEYS: &[[u8; 32]] = &[[
+    0xdb, 0x29, 0xb4, 0xa6, 0xd9, 0x51, 0xea, 0x3d, 0x50, 0x20, 0xbe, 0x8f, 0x5d, 0xa6, 0x64, 0x35,
+    0x91, 0xb4, 0x1b, 0xdb, 0x54, 0xfe, 0x13, 0xf0, 0x93, 0xeb, 0x80, 0x25, 0x16, 0xf8, 0x0d, 0x93,
+]];
 
 pub struct NpkSource {
     pub npk: npk::read::Npk,
@@ -136,6 +138,7 @@ mod tests {
                 name: "NEOCLOCK.EXE".into(),
                 image: img,
             }],
+            icon: None,
         }
     }
 

@@ -16,7 +16,7 @@ license = "Apache-2.0"
 [workspace.dependencies]
 store-core = { path = "crates/store-core" }
 # NeoSymbian/neoui: the kit (@neoui/kit.slint) as a build helper; the same rev as symbian/
-neoui-kit = { git = "https://github.com/NeoSymbian/neoui", rev = "4c931cd7cc42d6696e49476b6559b370b6acd5d2" }
+neoui-kit = { git = "https://github.com/NeoSymbian/neoui", rev = "41290d15df320f627de097f81de0f4da221eaa31" }
 # the same Slint as neoui (one copy in the ROM, no_std)
 slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "unsafe-single-threaded", "libm", "renderer-software"] }
 png = "=0.18.1"

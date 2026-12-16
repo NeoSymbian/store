@@ -2,7 +2,7 @@
 //! npk-pack: builds a signed `.npk` and its ROM stub from built EXE images (NS18, build's `npk=` lines).
 //!
 //! npk-pack --key phone --uid 0xE0005001 --version 0.1.0 --code 2612161530 --name Phone
-//!          [--caption Phone] [--group Apps] [--vendor NeoSymbian] [--protocol 1.19]
+//!          [--caption Phone] [--group Apps] [--vendor NeoSymbian] [--protocol 1.19] [--icon icon.png]
 //!          [--requires 0xE0005002:2612161530]... [--app NEOPHONE.EXE] [--resident]
 //!          --exe NEOPHONE.EXE=out/NEOPHONE.EXE [--exe ...] --seed KEYFILE --out DIR
 //!
@@ -12,6 +12,10 @@
 //! npk-pack sign-upload FILE.npk --channel dev --seed KEYFILE [--time UNIX]
 //!
 //! prints the `X-Neo-Upload` header value for `POST /v1/dev/releases` (build's `neo publish`, ST16).
+//!
+//! npk-pack keygen --out KEYFILE
+//!
+//! writes a new seed (mode 0600, refuses an existing file) and prints only its public key in hex.
 
 use npk::{ABI_E32, Exe, Package, Requires};
 use std::path::PathBuf;
@@ -70,11 +74,44 @@ fn sign_upload(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     Ok(())
 }
 
+fn keygen(mut args: impl Iterator<Item = String>) -> Result<(), String> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::OpenOptionsExt;
+    let (Some(flag), Some(path), None) = (args.next(), args.next(), args.next()) else {
+        return Err("keygen --out KEYFILE".into());
+    };
+    if flag != "--out" {
+        return Err("keygen --out KEYFILE".into());
+    }
+    let mut seed = [0u8; 32];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut seed))
+        .map_err(|e| format!("/dev/urandom: {e}"))?;
+    let hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut f| f.write_all(format!("{hex}\n").as_bytes()))
+        .map_err(|e| format!("{path}: {e}"))?;
+    let public: String = npk::sign(&seed, b"")[..32]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    println!("{public}");
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().map(String::as_str) == Some("sign-upload") {
         args.next();
         return sign_upload(args);
+    }
+    if args.peek().map(String::as_str) == Some("keygen") {
+        args.next();
+        return keygen(args);
     }
     let mut pkg = Package {
         key: String::new(),
@@ -92,6 +129,7 @@ fn run() -> Result<(), String> {
         resident: false,
         shutdown_apps: true,
         exes: Vec::new(),
+        icon: None,
     };
     let (mut key_file, mut out) = (None, None);
     while let Some(flag) = args.next() {
@@ -133,6 +171,9 @@ fn run() -> Result<(), String> {
                     name: name.to_ascii_uppercase(),
                     image,
                 });
+            }
+            "--icon" => {
+                pkg.icon = Some(std::fs::read(&value).map_err(|e| format!("{value}: {e}"))?)
             }
             "--seed" => key_file = Some(value),
             "--out" => out = Some(PathBuf::from(value)),

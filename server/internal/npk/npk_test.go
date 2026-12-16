@@ -134,3 +134,18 @@ func TestReadsNPKPackOutput(t *testing.T) {
 		t.Fatalf("npk-pack output read as %+v", pkg)
 	}
 }
+
+// testdata/npk-pack-icon.npk: the same package packed with `npk-pack --icon` (ST16): [app] icon is a signed entry.
+func TestReadsNPKPackIcon(t *testing.T) {
+	data, err := os.ReadFile("testdata/npk-pack-icon.npk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := read(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg.Key != "tasks" || pkg.Icon != "icon.png" {
+		t.Fatalf("npk-pack --icon output read as %+v", pkg)
+	}
+}

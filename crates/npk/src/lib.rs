@@ -85,6 +85,9 @@ pub fn hex(bytes: &[u8]) -> String {
 
 /// What `META/SIGNATURE` signs: [`DOMAIN`], sha256(manifest.toml), then for every other entry except `META/*`,
 /// sorted by name bytes, `name ‖ 0x00 ‖ sha256`.
+/// The zip entry of [`Package::icon`].
+pub const ICON: &str = "icon.png";
+
 pub fn signed_message(manifest: &[u8], entries: &[(String, [u8; 32])]) -> Vec<u8> {
     let mut names: Vec<&(String, [u8; 32])> = entries
         .iter()
@@ -218,6 +221,8 @@ pub struct Package {
     pub resident: bool,
     pub shutdown_apps: bool,
     pub exes: Vec<Exe>,
+    /// The store listing's icon, a PNG (`[app] icon`, entry [`ICON`]); the phone doesn't read it.
+    pub icon: Option<Vec<u8>>,
 }
 
 /// A TOML basic string.
@@ -255,6 +260,13 @@ impl Package {
             return Err(Error::Invalid(
                 "key must be 1-16 bytes of a-z, 0-9, '.', '_' or '-', starting with a letter",
             ));
+        }
+        if self
+            .icon
+            .as_ref()
+            .is_some_and(|i| !i.starts_with(b"\x89PNG\r\n\x1a\n"))
+        {
+            return Err(Error::Invalid("the icon must be a PNG"));
         }
         // the server's rule (internal/npk parseVersion): SIS/E32 ranges, no leading zeros
         let parts: Vec<&str> = self.version.split('.').collect();
@@ -376,6 +388,9 @@ impl Package {
             );
         }
         let _ = writeln!(m, "\n[app]");
+        if self.icon.is_some() {
+            let _ = writeln!(m, "icon = {}", q(ICON));
+        }
         match &self.app {
             Some(exe) => {
                 let _ = writeln!(
