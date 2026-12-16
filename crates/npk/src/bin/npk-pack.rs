@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0
+//! npk-pack: builds a signed `.npk` and its ROM stub from built EXE images (NS18, build's `npk=` lines).
+//!
+//! npk-pack --key phone --uid 0xE0005001 --version 0.1.0 --code 2612161530 --name Phone
+//!          [--caption Phone] [--group Apps] [--vendor NeoSymbian] [--protocol 1.19]
+//!          [--requires 0xE0005002:2612161530]... [--app NEOPHONE.EXE] [--resident]
+//!          --exe NEOPHONE.EXE=out/NEOPHONE.EXE [--exe ...] --seed KEYFILE --out DIR
+//!
+//! KEYFILE holds the developer key's 32-byte seed as 64 hex digits. Writes DIR/<key>-<code>.npk and
+//! DIR/<key>.rom.toml (the stub that goes to `Z:\private\e0009002\rom\<uid>.toml`).
+
+use npk::{ABI_E32, Exe, Package, Requires};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+fn number(text: &str) -> Option<u64> {
+    match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(h) => u64::from_str_radix(h, 16).ok(),
+        None => text.parse().ok(),
+    }
+}
+
+fn seed(path: &str) -> Result<[u8; 32], String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let text = text.trim();
+    let mut out = [0u8; 32];
+    if text.len() != 64 {
+        return Err(format!("{path}: want the 32-byte seed as 64 hex digits"));
+    }
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16)
+            .map_err(|_| format!("{path}: not hex"))?;
+    }
+    Ok(out)
+}
+
+fn run() -> Result<(), String> {
+    let mut args = std::env::args().skip(1);
+    let mut pkg = Package {
+        key: String::new(),
+        uid: 0,
+        vendor: "NeoSymbian".into(),
+        version: String::new(),
+        code: 0,
+        abi: ABI_E32.into(),
+        name: String::new(),
+        caption: String::new(),
+        group: "Apps".into(),
+        protocol: None,
+        requires: Vec::new(),
+        app: None,
+        resident: false,
+        shutdown_apps: true,
+        exes: Vec::new(),
+    };
+    let (mut key_file, mut out) = (None, None);
+    while let Some(flag) = args.next() {
+        if flag == "--resident" {
+            pkg.resident = true;
+            continue;
+        }
+        let value = args.next().ok_or(format!("{flag} needs a value"))?;
+        let bad = || format!("{flag} {value}: bad value");
+        match flag.as_str() {
+            "--key" => pkg.key = value,
+            "--uid" => {
+                pkg.uid = number(&value)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(bad)?
+            }
+            "--version" => pkg.version = value,
+            "--code" => pkg.code = number(&value).ok_or_else(bad)?,
+            "--name" => pkg.name = value,
+            "--caption" => pkg.caption = value,
+            "--group" => pkg.group = value,
+            "--vendor" => pkg.vendor = value,
+            "--protocol" => pkg.protocol = Some(value),
+            "--app" => pkg.app = Some(value),
+            "--requires" => {
+                let (uid, code) = value.split_once(':').ok_or_else(bad)?;
+                let uid = number(uid)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(bad)?;
+                pkg.requires.push(Requires {
+                    uid,
+                    code: number(code).ok_or_else(bad)?,
+                });
+            }
+            "--exe" => {
+                let (name, path) = value.split_once('=').ok_or_else(bad)?;
+                let image = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+                pkg.exes.push(Exe {
+                    name: name.to_ascii_uppercase(),
+                    image,
+                });
+            }
+            "--seed" => key_file = Some(value),
+            "--out" => out = Some(PathBuf::from(value)),
+            _ => return Err(format!("unknown flag {flag}")),
+        }
+    }
+    if pkg.caption.is_empty() {
+        pkg.caption = pkg.name.clone();
+    }
+    let (Some(key_file), Some(out)) = (key_file, out) else {
+        return Err("--seed and --out are required".into());
+    };
+    let npk = pkg.pack(&seed(&key_file)?).map_err(|e| e.to_string())?;
+    let stub = pkg.rom_stub().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let npk_path = out.join(format!("{}-{}.npk", pkg.key, pkg.code));
+    let stub_path = out.join(format!("{}.rom.toml", pkg.key));
+    std::fs::write(&npk_path, npk).map_err(|e| format!("{}: {e}", npk_path.display()))?;
+    std::fs::write(&stub_path, stub).map_err(|e| format!("{}: {e}", stub_path.display()))?;
+    println!("{}\n{}", npk_path.display(), stub_path.display());
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("npk-pack: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
