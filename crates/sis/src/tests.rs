@@ -790,3 +790,19 @@ fn seeds() {
         1
     );
 }
+
+#[test]
+fn operation_zero_installs() {
+    let mut p = Pkg::default();
+    let mut a = p.add(0, "!:\\resource\\apps\\a.r01", b"text", false);
+    a.op = 0;
+    let data = p.build(
+        PKG,
+        &controller(PKG, &block(&[desc(&a)], &[], &[]), 0),
+        false,
+    );
+    let p = Package::parse(&data).unwrap();
+    let r = p.resolve(&TestEnv::default()).unwrap();
+    assert_eq!(r.files[0].op, FileOp::Install);
+    assert_eq!(p.read_file(&r.files[0]).unwrap(), b"text");
+}
