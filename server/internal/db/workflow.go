@@ -143,8 +143,11 @@ func (w *Workflow) list(ctx context.Context, query string, args ...any) ([]Submi
 	})
 }
 
-const queueProjection = `payload - 'Release' - 'Objects' - 'PreviousCapabilities' ||
-	jsonb_build_object('HasRelease', COALESCE(payload->'Release' <> 'null'::jsonb, false))`
+// queueProjection keeps a list row small: no artwork, and the release without its metadata and private proof.
+const queueProjection = `payload - 'Release' - 'Objects' ||
+	jsonb_build_object('HasRelease', COALESCE(payload->'Release' <> 'null'::jsonb, false),
+		'Release', CASE WHEN jsonb_typeof(payload->'Release') = 'object'
+			THEN (payload->'Release') - 'Metadata' - 'Proof' ELSE 'null'::jsonb END)`
 
 func (w *Workflow) Mine(ctx context.Context, githubID int64) ([]Submission, error) {
 	return w.list(ctx, `SELECT `+workflowColumns+`, `+queueProjection+` FROM st2_submissions
@@ -504,4 +507,26 @@ func (w *Workflow) Reports(ctx context.Context) ([]catalog.Report, error) { retu
 
 func (w *Workflow) SetRatingHidden(ctx context.Context, adminID int64, appID string, key []byte, hidden bool) error {
 	return w.db.SetRatingHidden(ctx, adminID, appID, key, hidden)
+}
+
+func (w *Workflow) AppInstalls(ctx context.Context, githubID int64) (map[string]int64, error) {
+	return w.db.AppInstalls(ctx, githubID)
+}
+
+func (w *Workflow) DeveloperReviews(ctx context.Context, githubID int64, app string, after *ReviewCursor) ([]OwnerReview, error) {
+	return w.db.DeveloperReviews(ctx, githubID, app, after)
+}
+
+func (w *Workflow) Developers(ctx context.Context) ([]Developer, error) { return w.db.Developers(ctx) }
+
+func (w *Workflow) Developer(ctx context.Context, githubID int64) (Developer, error) {
+	return w.db.Developer(ctx, githubID)
+}
+
+func (w *Workflow) SetSuspended(ctx context.Context, adminID, githubID int64, suspended bool, note string) error {
+	return w.db.SetSuspended(ctx, adminID, githubID, suspended, note)
+}
+
+func (w *Workflow) SetAdmin(ctx context.Context, ownerID, githubID int64, admin bool, note string) error {
+	return w.db.SetAdmin(ctx, ownerID, githubID, admin, note)
 }

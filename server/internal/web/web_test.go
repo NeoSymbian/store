@@ -10,8 +10,10 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NeoSymbian/store/server/internal/catalog"
 	"github.com/NeoSymbian/store/server/internal/db"
@@ -129,9 +131,14 @@ func TestConsoleViewsRenderPrivateFieldsAndReviewDiff(t *testing.T) {
 	}{
 		{"dashboard", dashboardPage{Submissions: []db.Submission{item}}, "/console/submissions/3"},
 		{"editor", editorPage{Submission: item, Artwork: artwork(item)}, "Screenshot 8"},
-		{"release", item, "private &lt;clearance&gt;"},
-		{"queue", []db.Submission{item}, "· Package release"},
+		{"release", describeReview(item, false), "private &lt;clearance&gt;"},
+		{"queue", queuePage{Items: queueRows([]db.Submission{item})}, "+New"},
 		{"review", describeReview(item, true), "Example package"},
+		{"keys", keysPage{Ranges: []db.UIDRange{{First: 0xE1000000, Last: 0xE10000FF}}}, "0xE1000000–0xE10000FF"},
+		{"reviews", reviewsPage{Reviews: []db.OwnerReview{{AppID: "example", Device: "77AB", Stars: 4, Text: "Nice <b>"}}}, "Nice &lt;b&gt;"},
+		{"developers", []db.Developer{{ID: 7, Login: "dev", SuspendedNote: "x", SuspendedAt: &time.Time{}}}, "Suspended"},
+		{"developer", developerPage{Developer: db.Developer{ID: 7, Login: "dev"}}, `action="/console/developers/7/suspend"`},
+		{"pick-release", releasePickPage{Apps: []catalog.Summary{{ID: "example", Name: "Ёxample"}}}, `value="release"`},
 	} {
 		t.Run(entry.view, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -193,5 +200,185 @@ func TestBoundedUploadRejectsOversizeBeforeReader(t *testing.T) {
 	})
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("upload status %d", rec.Code)
+	}
+}
+
+func TestConsoleNavShowsAdminItemsOnlyToAdmins(t *testing.T) {
+	for _, admin := range []bool{false, true} {
+		rec := httptest.NewRecorder()
+		render(rec, http.StatusOK, "keys", page{Title: "Keys", Console: true, Nav: "keys", Login: "dev", CSRF: "t", Admin: admin, Data: keysPage{}})
+		body := rec.Body.String()
+		if strings.Contains(body, `href="/console/developers"`) != admin || strings.Contains(body, "ADMIN") != admin {
+			t.Fatalf("admin=%v: admin items shown=%v", admin, !admin)
+		}
+		if !strings.Contains(body, `<a href="/console/keys" aria-current="page">`) {
+			t.Fatal("the current page is not marked in the sidebar")
+		}
+	}
+}
+
+func TestDashboardRows(t *testing.T) {
+	view := dashboard(
+		[]catalog.Summary{{ID: "tasks", Name: "Tasks"}},
+		[]db.Submission{{ID: 1, Slug: "tasks", Status: "pending"}, {ID: 2, Slug: "tasks", Status: "approved"}, {ID: 3, Slug: "timer", Status: "draft"}},
+		map[string]int64{"tasks": 8410},
+	)
+	if len(view.Apps) != 1 || view.Apps[0].Installs != 8410 || view.Waiting != 1 || len(view.Submissions) != 2 {
+		t.Fatalf("unexpected dashboard %+v", view)
+	}
+}
+
+func TestQueueRowsWhat(t *testing.T) {
+	rows := queueRows([]db.Submission{
+		{Release: &catalog.PreparedRelease{Input: catalog.ReleaseInput{Licence: "GPL-2.0"}}},
+		{BaseListed: true, Release: &catalog.PreparedRelease{Capabilities: []string{"Location", "ReadUserData"}},
+			PreviousCapabilities: []string{"ReadUserData"}},
+		{BaseListed: true},
+	})
+	if rows[0].What != "new · GPL-2.0" || rows[1].What != "update" || len(rows[1].Added) != 1 || rows[1].Added[0] != "Location" ||
+		rows[2].What != "listing edit" {
+		t.Fatalf("unexpected rows %+v", rows)
+	}
+}
+
+type reviewsWorkflow struct {
+	Workflow
+	app   string
+	after *db.ReviewCursor
+	many  bool
+}
+
+func (f *reviewsWorkflow) OwnedApps(context.Context, int64) ([]catalog.Summary, error) {
+	return []catalog.Summary{{ID: "mine", Name: "Mine"}}, nil
+}
+
+func (f *reviewsWorkflow) DeveloperReviews(_ context.Context, _ int64, app string, after *db.ReviewCursor) ([]db.OwnerReview, error) {
+	f.app, f.after = app, after
+	if !f.many {
+		return []db.OwnerReview{{AppID: "mine", Stars: 5, Text: "Great"}}, nil
+	}
+	reviews := make([]db.OwnerReview, db.ReviewPage+1)
+	for i := range reviews {
+		key := bytes.Repeat([]byte{byte(i)}, 32)
+		reviews[i] = db.OwnerReview{AppID: "mine", Key: key, Device: "0000", UpdatedAt: time.UnixMicro(int64(1e15 - i))}
+	}
+	return reviews, nil
+}
+
+func TestOwnerReviewsPages(t *testing.T) {
+	flow := &reviewsWorkflow{many: true}
+	site := New(&fakeCatalogue{}, flow)
+	rec := httptest.NewRecorder()
+	site.ownerReviews(rec, httptest.NewRequest(http.MethodGet, "/console/reviews?app=mine", nil))
+	older := regexp.MustCompile(`href="/console/reviews\?app=mine&amp;before=([A-Za-z0-9_-]+)"`).FindStringSubmatch(rec.Body.String())
+	if rec.Code != http.StatusOK || older == nil || strings.Count(rec.Body.String(), "review-item") != db.ReviewPage {
+		t.Fatalf("first page: %d, older link %v", rec.Code, older)
+	}
+	rec = httptest.NewRecorder()
+	site.ownerReviews(rec, httptest.NewRequest(http.MethodGet, "/console/reviews?app=mine&before="+older[1], nil))
+	last := bytes.Repeat([]byte{db.ReviewPage - 1}, 32)
+	if rec.Code != http.StatusOK || flow.after == nil || flow.after.AppID != "mine" || !bytes.Equal(flow.after.Key, last) ||
+		flow.after.UpdatedAt.UnixMicro() != 1e15-(db.ReviewPage-1) {
+		t.Fatalf("cursor did not round-trip: %d %+v", rec.Code, flow.after)
+	}
+	for _, bad := range []string{"x", "bm90fGEgY3Vyc29y"} {
+		rec = httptest.NewRecorder()
+		site.ownerReviews(rec, httptest.NewRequest(http.MethodGet, "/console/reviews?before="+bad, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("bad cursor %q: %d", bad, rec.Code)
+		}
+	}
+}
+
+func TestOwnerReviewsOnlyForOwnApps(t *testing.T) {
+	flow := &reviewsWorkflow{}
+	site := New(&fakeCatalogue{}, flow)
+	for _, tc := range []struct {
+		query  string
+		status int
+	}{{"?app=other", http.StatusNotFound}, {"?app=mine", http.StatusOK}, {"", http.StatusOK}} {
+		flow.app = "unset"
+		rec := httptest.NewRecorder()
+		site.ownerReviews(rec, httptest.NewRequest(http.MethodGet, "/console/reviews"+tc.query, nil))
+		if rec.Code != tc.status {
+			t.Fatalf("%q: status %d, want %d", tc.query, rec.Code, tc.status)
+		}
+		if tc.status == http.StatusNotFound && flow.app != "unset" {
+			t.Fatal("read reviews of an app the developer does not own")
+		}
+	}
+}
+
+func TestAssetURLsCarryTheContentHash(t *testing.T) {
+	rec := httptest.NewRecorder()
+	render(rec, http.StatusOK, "keys", page{Title: "Keys", Console: true, Login: "dev", Data: keysPage{}})
+	url := AssetURL("store.css")
+	if !strings.HasPrefix(url, "/store-assets/store.css?v=") || len(url) != len("/store-assets/store.css?v=")+10 ||
+		!strings.Contains(rec.Body.String(), `href="`+url+`"`) {
+		t.Fatalf("page does not link the versioned stylesheet %q", url)
+	}
+	mux := http.NewServeMux()
+	New(&fakeCatalogue{}, nil).RegisterPublic(mux)
+	served := httptest.NewRecorder()
+	mux.ServeHTTP(served, httptest.NewRequest(http.MethodGet, url, nil))
+	if served.Code != http.StatusOK || !strings.Contains(served.Body.String(), "--accent") {
+		t.Fatalf("versioned stylesheet not served: %d", served.Code)
+	}
+}
+
+func TestDeveloperPageShowsAdminControlsByRole(t *testing.T) {
+	plain := db.Developer{ID: 7, Login: "dev"}
+	granted := db.Developer{ID: 7, Login: "dev", Admin: true}
+	for _, entry := range []struct {
+		name        string
+		viewerOwner bool
+		view        developerPage
+		want, not   []string
+	}{
+		{"owner's own page", true, developerPage{Developer: plain, Owner: true, Admin: true, Protected: true},
+			[]string{"Store owner", "admin-chip"}, []string{"/suspend", "/admin"}},
+		{"owner on a developer", true, developerPage{Developer: plain},
+			[]string{`value="grant"`, `/console/developers/7/suspend`}, []string{"Store owner", "admin-chip\">ADMIN</span></h1>"}},
+		{"owner on an admin", true, developerPage{Developer: granted, Admin: true},
+			[]string{`value="revoke"`, "/suspend", "ADMIN"}, nil},
+		{"admin on an admin", false, developerPage{Developer: granted, Admin: true, Protected: true},
+			[]string{"ADMIN"}, []string{"/suspend", "/admin"}},
+		{"admin on a developer", false, developerPage{Developer: plain},
+			[]string{"/suspend"}, []string{"/admin"}},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			render(rec, http.StatusOK, "developer", page{Console: true, Admin: true, Owner: entry.viewerOwner, Data: entry.view})
+			body := rec.Body.String()
+			for _, want := range entry.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("missing %q", want)
+				}
+			}
+			for _, not := range entry.not {
+				if strings.Contains(body, not) {
+					t.Errorf("unexpected %q", not)
+				}
+			}
+		})
+	}
+}
+
+func TestSISLanguageNames(t *testing.T) {
+	if got := sisLangs([]uint32{1, 93, 999}); got != "en, uk, lang 999" {
+		t.Fatalf("sisLangs = %q", got)
+	}
+}
+
+// The server streams a release upload and needs every text field before the file (upload.go).
+func TestReleaseFormSendsFieldsBeforeTheFile(t *testing.T) {
+	rec := httptest.NewRecorder()
+	render(rec, http.StatusOK, "release", page{Console: true, Data: describeReview(db.Submission{ID: 3, Slug: "x"}, false)})
+	body := rec.Body.String()
+	file := strings.Index(body, `name="file"`)
+	for _, field := range []string{`name="notes"`, `name="source"`, `name="licence"`, `name="proof"`} {
+		if at := strings.Index(body, field); at < 0 || file < at {
+			t.Errorf("%s must come before the package input", field)
+		}
 	}
 }

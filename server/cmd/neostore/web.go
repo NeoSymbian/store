@@ -59,6 +59,8 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 	mux.Handle("GET /store-assets/store.css", webSurface)
 	mux.Handle("GET /store-assets/upload.js", webSurface)
 	mux.Handle("GET /store-assets/favicon.svg", webSurface)
+	mux.Handle("GET /store-assets/inter.ttf", webSurface)
+	mux.Handle("GET /store-assets/inter.ttf.license", webSurface)
 	if public {
 		mux.Handle("GET /{$}", webSurface)
 		mux.Handle("GET /apps/{slug}", webSurface)
@@ -72,6 +74,7 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 		if err != nil {
 			return nil, err
 		}
+		auth.Stylesheet = web.AssetURL("store.css")
 		login, err := auth.New(auth.Config{
 			Origin:       origin.String(),
 			ClientID:     os.Getenv("STORE_GITHUB_CLIENT_ID"),

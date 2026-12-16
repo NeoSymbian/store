@@ -159,7 +159,7 @@ func checkMigrationFromST1(t *testing.T, ctx context.Context, database *DB) {
 		t.Fatalf("existing approval changed during upgrade: %+v", release)
 	}
 	var count int
-	if err := database.pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count); err != nil || count != 6 {
-		t.Fatalf("schema_migrations has %d entries, want 5: %v", count, err)
+	if err := database.pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count); err != nil || count != 8 {
+		t.Fatalf("schema_migrations has %d entries, want 8: %v", count, err)
 	}
 }

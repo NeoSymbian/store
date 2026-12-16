@@ -37,6 +37,7 @@ type testRepo struct {
 	query       string
 	search      int
 	lookups     int
+	counted     []string
 }
 
 func (r *testRepo) Index(_ context.Context, abi, device string) ([]catalog.Summary, error) {
@@ -114,6 +115,11 @@ func (r *testRepo) Download(_ context.Context, digest string) (catalog.PackageDo
 		return r.pkg, nil
 	}
 	return catalog.PackageDownload{}, catalog.ErrNotFound
+}
+
+func (r *testRepo) CountDownload(_ context.Context, digest string) error {
+	r.counted = append(r.counted, digest)
+	return nil
 }
 
 type testImages struct {
