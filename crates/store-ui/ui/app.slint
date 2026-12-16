@@ -264,6 +264,26 @@ global Menus {
     out property <[string]> root: [@tr("Installed apps"), @tr("Check for updates"), @tr("Install from file"), @tr("Settings"), @tr("About NeoStore")];
 }
 
+// A chip that shows `on` and reports taps, without flipping itself: the kit's Chip sets its own `on` when tapped,
+// which breaks an `on: i == current` binding (two chips stayed lit).
+component PickChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback picked();
+    HorizontalLayout {
+        Chip {
+            text: root.text;
+            on: root.on;
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.picked();
+        }
+    }
+}
+
 // A row of chips that scrolls sideways; picks one.
 component ChipRow inherits Flickable {
     in property <[string]> chips;
@@ -277,10 +297,10 @@ component ChipRow inherits Flickable {
         padding-top: 6 * Theme.dp;
         padding-bottom: 10 * Theme.dp;
         spacing: 8 * Theme.dp;
-        for c[i] in root.chips: Chip {
+        for c[i] in root.chips: PickChip {
             text: c;
             on: i == root.current;
-            toggled => {
+            picked => {
                 root.picked(i);
             }
         }
@@ -1849,6 +1869,12 @@ component ConsentSheet inherits Sheet {
 component RateSheet inherits Sheet {
     title-start: true;
     title-large: true;
+    // a closed sheet's field lets go of the keyboard
+    changed open => {
+        if !self.open {
+            field.clear-focus();
+        }
+    }
     HorizontalLayout {
         padding-left: 20 * Theme.dp;
         Text {
@@ -2053,10 +2079,10 @@ component FilterSheet inherits Sheet {
         padding-top: 6 * Theme.dp;
         spacing: 8 * Theme.dp;
         alignment: start;
-        for r[i] in [@tr("Any"), "3★ +", "4★ +", "4.5★ +"]: Chip {
+        for r[i] in [@tr("Any"), "3★ +", "4★ +", "4.5★ +"]: PickChip {
             text: r;
             on: Store.filter-rating == i;
-            toggled => {
+            picked => {
                 Store.filter-rating = i;
                 Store.filter-reset();
             }
