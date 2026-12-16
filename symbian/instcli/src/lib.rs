@@ -6,6 +6,7 @@
 //! instcli install [-d e] [-s] PATH     -d: the drive (default C), -s: allow a side-load (user capabilities only)
 //! instcli list
 //! instcli uninstall UID                UID in hex (0x… or bare)
+//! instcli remove-update UID            a system app back to its ROM copy (NS18)
 //! ```
 //! It grants every user capability (NS07) the package asks for: the consent screen comes with ST7/ST10.
 //! Exit status 0 on success, the Symbian error otherwise, 2 for bad usage.
@@ -36,7 +37,9 @@ fn main() -> i32 {
 
 fn run(args: &[&str]) -> Result<(), i32> {
     let usage = || {
-        dprintln!("usage: instcli verify PATH | install [-d e] [-s] PATH | list | uninstall UID");
+        dprintln!(
+            "usage: instcli verify PATH | install [-d e] [-s] PATH | list | uninstall UID | remove-update UID"
+        );
         Err(2)
     };
     let Some((&cmd, rest)) = args.split_first() else {
@@ -65,13 +68,18 @@ fn run(args: &[&str]) -> Result<(), i32> {
             let Some(path) = path else { return usage() };
             follow(&c, c.install(path, drive, USER_CAPS, flags)?)?;
         }
-        "uninstall" => {
+        "uninstall" | "remove-update" => {
             let [uid] = rest else { return usage() };
             let hex = uid.trim_start_matches("0x").trim_start_matches("0X");
             let Ok(uid) = u32::from_str_radix(hex, 16) else {
                 return usage();
             };
-            follow(&c, c.uninstall(uid)?)?;
+            let job = if cmd == "uninstall" {
+                c.uninstall(uid)?
+            } else {
+                c.remove_update(uid)?
+            };
+            follow(&c, job)?;
         }
         _ => return usage(),
     }
