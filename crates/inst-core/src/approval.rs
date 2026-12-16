@@ -10,10 +10,30 @@ use crate::{Error, Result, cap_bit, unhex};
 
 pub const DOMAIN: &[u8] = b"neostore-sis-approval-v1\0";
 
-/// The store's public keys: the current one and a second slot for rotation (store.md, "Packing and signing").
-// shortcut: the production key isn't published yet (server README: `admin keygen` prints it); until it is added here
-// nothing verifies and every package installs as a side-load.
-pub const STORE_KEYS: &[[u8; 32]] = &[];
+/// The store's public keys: the current one and a second slot for rotation (store.md, "Packing and signing"). The
+/// first is store.neosymbian.org's (the API pod's `/signing/store.pub`, 2026-12-16).
+pub const STORE_KEYS: &[[u8; 32]] = &[hex32(
+    "79c50ac9302667e32f45461006a76fec7d017bc74f6665159e4c813a62978c95",
+)];
+
+const fn hex32(s: &str) -> [u8; 32] {
+    const fn nib(c: u8) -> u8 {
+        match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            _ => panic!("not lowercase hex"),
+        }
+    }
+    let b = s.as_bytes();
+    assert!(b.len() == 64);
+    let mut out = [0u8; 32];
+    let mut i = 0;
+    while i < 32 {
+        out[i] = nib(b[2 * i]) << 4 | nib(b[2 * i + 1]);
+        i += 1;
+    }
+    out
+}
 
 /// A verified approval: what NEOINST uses of the store's signed record.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -232,6 +252,19 @@ mod json {
 pub(crate) mod tests {
     use super::*;
     use ed25519_compact::{KeyPair, Seed};
+
+    /// The live index (store.neosymbian.org/v1/index, 2026-12-16) and its `X-Neo-Sig` verify with the built-in key.
+    #[test]
+    fn live_index_verifies() {
+        let body = include_bytes!("../tests/data/index-2026-12-16.json");
+        let sig = "6674b2f496a4daf54b831114616e514ce7b49047ffb5657f5c930275f26ebe1c\
+                   3acec42f3b3f777b57a52a24b5fdfea39e91d8fb1d19b084c28a46d41e170401";
+        let sig: Vec<u8> = (0..64)
+            .map(|i| u8::from_str_radix(&sig[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
+        assert!(verify_index(body, &sig));
+        assert!(!verify_index(&body[1..], &sig));
+    }
 
     pub(crate) fn key() -> KeyPair {
         KeyPair::from_seed(Seed::new([7; 32]))
