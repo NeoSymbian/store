@@ -1,73 +1,97 @@
 {{define "dashboard"}}
 {{template "head" .}}
-<h1>My apps</h1>
-<p><a href="/console/keys">Signing keys and UIDs</a> for NeoSymbian (.npk) apps{{if .Admin}} · <a href="/console/review">Review queue</a> · <a href="/console/reports">Reported reviews</a>{{end}}</p>
-<section class="panel stack">
-  <h2>New listing or update</h2>
-  <form class="row form-row" method="post" action="/console/drafts">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label><span>Listing slug</span><input required name="slug" maxlength="64" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="example-app" aria-describedby="slug-help"></label>
-    <button class="button">Create draft</button>
-  </form>
-  <p class="muted" id="slug-help">Use lowercase letters, digits, and hyphens. Enter one of your existing slugs to draft an update.</p>
-</section>
-<section class="panel stack">
-  <h2>Published apps</h2>
-  {{range .Data.Apps}}<article class="row release-row"><div><a href="/apps/{{.ID}}">{{.Name}}</a><p class="muted">{{.ID}}{{if .Version}} · {{.Version}}{{end}}</p></div>
-    <form method="post" action="/console/drafts">
-      <input type="hidden" name="csrf" value="{{$.CSRF}}">
-      <input type="hidden" name="slug" value="{{.ID}}">
-      <button class="button secondary">Draft update</button>
+<div class="page-head">
+  <div><h1>My apps</h1><p class="muted">{{len .Data.Apps}} live app{{if ne (len .Data.Apps) 1}}s{{end}} · {{.Data.Waiting}} waiting for review</p></div>
+  <details class="new-app">
+    <summary class="button"><svg class="ic" aria-hidden="true"><use href="#g-upload"/></svg>New app</summary>
+    <form class="panel stack" method="post" action="/console/drafts">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label><span>Listing slug</span><input required name="slug" maxlength="64" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="example-app" aria-describedby="slug-help"></label>
+      <p class="hint" id="slug-help">Lowercase letters, digits and hyphens. It becomes the app's address in the store.</p>
+      <div><button class="button">Create draft</button></div>
     </form>
-  </article>{{else}}<p class="muted">You have no published apps.</p>{{end}}
-</section>
-<section class="panel stack">
-  <h2>Submissions</h2>
-  {{range .Data.Submissions}}<article class="row release-row">
-    <div>
-      <a href="/console/submissions/{{.ID}}">{{if .Listing.Name}}{{.Listing.Name}}{{else}}{{.Slug}}{{end}}</a>
-      <p class="muted">{{.Slug}} · {{if .HasRelease}}Package release{{else}}Listing{{end}}</p>
-    </div>
-    {{template "status" .Status}}
-  </article>{{else}}<p class="muted">You have no submissions.</p>{{end}}
+  </details>
+</div>
+<section class="panel">
+{{if or .Data.Apps .Data.Submissions}}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">App</th><th scope="col">Version</th><th scope="col">Status</th><th scope="col">Rating</th><th scope="col">Installs</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+    {{range .Data.Apps}}<tr>
+      <td><span class="app-cell">{{if .Icon}}<img src="/img/{{.Icon}}?w=96" alt="" width="40" height="40" loading="lazy">{{else}}<span class="tile" aria-hidden="true">{{initial .Name}}</span>{{end}}
+        <span><a href="/apps/{{.ID}}"><strong>{{.Name}}</strong></a><span class="sub">{{.ID}}{{if eq .Platform "s60"}} · Classic S60{{else}} · NeoSymbian{{end}}</span></span></span></td>
+      <td>{{with .Version}}{{.}}{{else}}—{{end}}</td>
+      <td>{{template "status" "live"}}</td>
+      <td>{{if .Rating}}<span class="stars">★ {{rating .Rating}}</span> <span class="sub">· {{.RatingCount}}</span>{{else}}—{{end}}</td>
+      <td class="num">{{.Installs}}</td>
+      <td class="end"><form method="post" action="/console/drafts"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="slug" value="{{.ID}}"><button class="text-button">Edit listing</button></form></td>
+    </tr>{{end}}
+    {{range .Data.Submissions}}<tr>
+      <td><span class="app-cell"><span class="tile" aria-hidden="true">{{if .Listing.Name}}{{initial .Listing.Name}}{{else}}{{initial .Slug}}{{end}}</span>
+        <span><a href="/console/submissions/{{.ID}}"><strong>{{if .Listing.Name}}{{.Listing.Name}}{{else}}{{.Slug}}{{end}}</strong></a><span class="sub">{{.Slug}} · {{if .HasRelease}}release{{else}}listing{{end}}</span></span></span></td>
+      <td>{{with .Release}}{{version .Version}}{{else}}—{{end}}</td>
+      <td>{{template "status" .Status}}</td>
+      <td>—</td>
+      <td>—</td>
+      <td class="end"><a href="/console/submissions/{{.ID}}">{{if eq .Status "draft"}}Edit listing{{else}}Open{{end}}</a></td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>
+{{else}}
+  <div class="empty"><p>You have no apps yet.</p><p class="muted">Start with New app, then add a listing and a release.</p></div>
+{{end}}
 </section>
 {{template "foot" .}}
 {{end}}
 
 {{define "editor"}}
 {{template "head" .}}
-<p><a href="/console/">My apps</a></p>
-<div class="row"><h1>Listing editor</h1>{{template "status" .Data.Submission.Status}}</div>
-<p class="muted digest">{{.Data.Submission.Slug}}</p>
-{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 {{$id := .Data.Submission.ID}}
 {{$entry := .Data.Submission.Listing}}
+<div class="page-head">
+  <div>
+    <h1>{{if $entry.Name}}{{$entry.Name}}{{else}}{{.Data.Submission.Slug}}{{end}} · Store listing</h1>
+    <p class="muted">Changes to the listing go live after review, like releases. {{template "status" .Data.Submission.Status}}</p>
+  </div>
+  <div class="actions">
+    <button form="discard-form" class="button secondary">Discard</button>
+    <button form="submit-form" class="button" {{if not (or .Data.Submission.BaseListed .Data.Submission.Release)}}disabled{{end}}>Submit for review</button>
+  </div>
+</div>
+<form id="discard-form" method="post" action="/console/submissions/{{$id}}/discard"><input type="hidden" name="csrf" value="{{.CSRF}}"></form>
+<form id="submit-form" method="post" action="/console/submissions/{{$id}}/submit"><input type="hidden" name="csrf" value="{{.CSRF}}"></form>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 <form class="panel stack" method="post" action="/console/submissions/{{$id}}/listing">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label><span>Title</span><input required name="name" maxlength="30" value="{{$entry.Name}}"></label>
-  <label><span>Short description</span><input name="summary" maxlength="80" value="{{$entry.Summary}}"></label>
-  <label><span>Full description</span><textarea name="description" rows="7" maxlength="16000">{{$entry.Description}}</textarea></label>
+  <label><span>Title</span><input required name="name" maxlength="30" value="{{$entry.Name}}" aria-describedby="name-hint"><span class="hint" id="name-hint">30 characters max</span></label>
+  <label><span>Short description</span><input name="summary" maxlength="80" value="{{$entry.Summary}}" aria-describedby="summary-hint"><span class="hint" id="summary-hint">80 characters, shown in lists</span></label>
+  <label><span>Full description</span><textarea name="description" rows="7" maxlength="16000" aria-describedby="description-hint">{{$entry.Description}}</textarea><span class="hint" id="description-hint">Plain paragraphs and lists; links are shown as text</span></label>
   <div class="fields">
-    <label><span>Type</span><select name="kind"><option value="app" {{if ne $entry.Kind "game"}}selected{{end}}>App</option><option value="game" {{if eq $entry.Kind "game"}}selected{{end}}>Game</option></select></label>
     <label><span>Category</span><select name="category" required><option value="">Choose a category</option>
       {{range .Data.Categories}}<option value="{{.Slug}}" {{if eq $entry.Category .Slug}}selected{{end}}>{{.Name}} ({{.Kind}})</option>{{end}}
     </select></label>
-    <label><span>Licence</span><input name="licence" value="{{$entry.Licence}}" maxlength="256"></label>
-    <label><span>Source URL</span><input type="url" name="source" value="{{$entry.SourceURL}}" maxlength="2048"></label>
+    <fieldset><legend>Kind</legend>
+      <div class="segmented">
+        <label><input type="radio" name="kind" value="app" {{if ne $entry.Kind "game"}}checked{{end}}><span>App</span></label>
+        <label><input type="radio" name="kind" value="game" {{if eq $entry.Kind "game"}}checked{{end}}><span>Game</span></label>
+      </div>
+    </fieldset>
+    <label><span>Licence</span><input name="licence" value="{{$entry.Licence}}" maxlength="256" placeholder="MIT, GPL-3.0-only…"></label>
+    <label><span>Source code (optional)</span><input type="url" name="source" value="{{$entry.SourceURL}}" maxlength="2048" placeholder="https://"></label>
   </div>
-  <div><button class="button">Save listing</button></div>
+  <div><button class="button secondary">Save listing</button></div>
 </form>
-<details class="panel stack artwork">
-  <summary>Artwork</summary>
-  <p class="muted">Upload or remove each PNG or JPEG separately. A new listing with screenshots needs two to eight.</p>
-  <noscript>Enable JavaScript to upload artwork from this page.</noscript>
+<section class="panel stack">
+  <h2>Artwork</h2>
+  <p class="hint">PNG or JPEG. The icon is 512 px and shows at 72 dp on the phone. The banner is 1080 × 480. A new listing with screenshots needs two to eight, 1080 × 2160.</p>
+  <noscript><p class="error">Enable JavaScript to upload artwork from this page.</p></noscript>
   <ul class="artwork-grid">
   {{range .Data.Artwork}}
-    <li class="stack">
+    <li class="stack {{if .Media.SHA256}}filled{{end}}">
       {{if .Media.SHA256}}<img src="/console/submissions/{{$id}}/media/{{.Name}}" alt="{{.Label}} preview" loading="lazy">{{end}}
       <form class="stack" method="post" enctype="multipart/form-data" action="/console/submissions/{{$id}}/media/{{.Name}}" data-upload data-csrf="{{$.CSRF}}">
         <label><span>{{.Label}}</span><input required type="file" name="file" accept="image/png,image/jpeg"></label>
-        <button class="button secondary">{{if .Media.SHA256}}Replace{{else}}Upload{{end}}</button>
+        <div><button class="button secondary">{{if .Media.SHA256}}Replace{{else}}Upload{{end}}</button></div>
         <p class="error upload-error" role="alert" hidden></p>
       </form>
       {{if .Media.SHA256}}
@@ -79,55 +103,113 @@
     </li>
   {{end}}
   </ul>
-</details>
+</section>
 <section class="panel stack">
-  <h2>Release and review</h2>
-  {{if .Data.Submission.Release}}
-  <p>Package staged. The package digest and proof will be included in the review.</p>
-  <a href="/console/submissions/{{$id}}/release">View or replace package</a>
+  <h2>Release</h2>
+  {{with .Data.Submission.Release}}
+  <p>{{.Format}} {{version .Version}} · {{size .Size}} staged for review.</p>
+  <div><a class="button secondary" href="/console/submissions/{{$id}}/release">View or replace package</a></div>
   {{else}}
-  <p>{{if .Data.Submission.BaseListed}}You can submit a listing-only update or attach a new release.{{else}}Attach a package (.sis, .sisx or .npk) before submitting this listing.{{end}}</p>
-  <a href="/console/submissions/{{$id}}/release">New release</a>
+  <p class="muted">{{if .Data.Submission.BaseListed}}Submit a listing-only update, or attach a new release.{{else}}Attach a package (.npk, .sis or .sisx) before submitting this listing.{{end}}</p>
+  <div><a class="button secondary" href="/console/submissions/{{$id}}/release"><svg class="ic" aria-hidden="true"><use href="#g-upload"/></svg>New release</a></div>
   {{end}}
-  <div class="row">
-    <form method="post" action="/console/submissions/{{$id}}/discard">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <button class="text-button">Discard draft</button>
-    </form>
-    <form method="post" action="/console/submissions/{{$id}}/submit">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <button class="button" {{if not (or .Data.Submission.BaseListed .Data.Submission.Release)}}disabled{{end}}>Submit for review</button>
-    </form>
-  </div>
 </section>
 <script defer src="/store-assets/upload.js"></script>
 {{template "foot" .}}
 {{end}}
 
-{{define "release"}}
+{{define "pick-release"}}
 {{template "head" .}}
-<p><a href="/console/submissions/{{.Data.ID}}">Back to listing editor</a></p>
-<h1>New release</h1>
-<p class="muted digest">{{.Data.Slug}}</p>
-<noscript>Enable JavaScript to upload a package from this page.</noscript>
-{{if .Data.Release}}
+<div class="page-head"><div><h1>New release</h1><p class="muted">Pick the app, then upload a .npk (NeoSymbian) or a .sis/.sisx (classic).</p></div></div>
 <section class="panel stack">
-  <h2>Staged package</h2>
-  <p>{{printf "%d.%d.%d" (index .Data.Release.Version 0) (index .Data.Release.Version 1) (index .Data.Release.Version 2)}} · {{size .Data.Release.Size}}</p>
-  <code class="digest">{{.Data.Release.SHA256}}</code>
+  <h2>Drafts</h2>
+  {{range .Data.Drafts}}<div class="row release-row"><span class="app-cell"><span class="tile" aria-hidden="true">{{initial .Slug}}</span><span><strong>{{if .Listing.Name}}{{.Listing.Name}}{{else}}{{.Slug}}{{end}}</strong><span class="sub">{{.Slug}}</span></span></span>
+    <a class="button secondary" href="/console/submissions/{{.ID}}/release">Upload package</a></div>
+  {{else}}<p class="muted">No open drafts.</p>{{end}}
+</section>
+<section class="panel stack">
+  <h2>Live apps</h2>
+  {{range .Data.Apps}}<form class="row release-row" method="post" action="/console/drafts">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="slug" value="{{.ID}}"><input type="hidden" name="next" value="release">
+    <span class="app-cell">{{if .Icon}}<img src="/img/{{.Icon}}?w=96" alt="" width="40" height="40">{{else}}<span class="tile" aria-hidden="true">{{initial .Name}}</span>{{end}}<span><strong>{{.Name}}</strong><span class="sub">{{.ID}}{{with .Version}} · {{.}}{{end}}</span></span></span>
+    <button class="button secondary">New release</button>
+  </form>{{else}}<p class="muted">No live apps without an open submission. Start a new app from <a href="/console/">My apps</a>.</p>{{end}}
+</section>
+{{template "foot" .}}
+{{end}}
+
+{{define "package-facts"}}
+{{$release := .Submission.Release}}
+{{if eq $release.Format "npk"}}
+<section class="panel stack">
+  <h2>Read from manifest.toml</h2>
+  <dl class="facts">
+    <div><dt>key</dt><dd>{{$release.Key}}</dd></div>
+    <div><dt>version</dt><dd>{{version $release.Version}} (code {{$release.Code}}) · {{if .Submission.BaseListed}}update{{else}}new{{end}}</dd></div>
+    <div><dt>uid3</dt><dd><code>{{printf "0x%08X" $release.UID}}</code> · vendor “{{$release.Vendor}}”</dd></div>
+    {{with index .NPK.Raw "requires"}}<div><dt>requires</dt><dd>{{with index . "protocol"}}protocol ≥ {{.}}{{end}}{{with index . "platform"}} · neosymbian ≥ {{.}}{{end}}</dd></div>{{end}}
+    <div><dt>abi</dt><dd>{{$release.ABI}} · {{range $i, $d := $release.Devices}}{{if $i}}, {{end}}{{$d}}{{else}}all devices{{end}}</dd></div>
+    <div><dt>exe</dt><dd>{{range $i, $e := .NPK.Exes}}{{if $i}}, {{end}}{{$e.File}} (SID {{printf "0x%08X" $e.SID}}){{else}}none{{end}}</dd></div>
+    {{if .NPK.Texts}}<div><dt>text</dt><dd>{{langs .NPK.Texts}}</dd></div>{{end}}
+    {{if .NPK.Resident}}<div><dt>resident</dt><dd>Started at every boot: needs a reason in the review</dd></div>{{end}}
+    <div><dt>signed by</dt><dd><code class="digest">{{$release.SignerKey}}</code></dd></div>
+  </dl>
+  <details><summary>{{len .NPK.Files}} files</summary>
+    <ul>{{range .NPK.Files}}<li><code>{{.Target}}</code> · {{.Op}}{{if .Src}} · {{size .Size}}{{end}}</li>{{end}}</ul>
+  </details>
+</section>
+{{else}}
+<section class="panel stack">
+  <h2>Read from the SIS controller</h2>
+  <dl class="facts">
+    {{if .Package.Name}}<div><dt>package name</dt><dd>{{.Package.Name}}</dd></div>{{end}}
+    <div><dt>package uid</dt><dd><code>{{printf "0x%08X" $release.UID}}</code> · vendor “{{$release.Vendor}}”</dd></div>
+    <div><dt>version</dt><dd>{{version $release.Version}}{{with .Package.InstallType}} · install type {{.}}{{end}}</dd></div>
+    {{if .Package.Targets}}<div><dt>targets</dt><dd>{{range $i, $t := .Package.Targets}}{{if $i}}, {{end}}{{range $j, $n := $t.Names}}{{if not $j}}{{$n}} {{end}}{{end}}({{printf "0x%08X" $t.UID}}){{end}}</dd></div>{{end}}
+    {{if .Package.Dependencies}}<div><dt>depends</dt><dd>{{range $i, $t := .Package.Dependencies}}{{if $i}}, {{end}}{{range $j, $n := $t.Names}}{{if not $j}}{{$n}} {{end}}{{end}}({{printf "0x%08X" $t.UID}}){{end}}</dd></div>{{end}}
+    <div><dt>signed by</dt><dd>{{with .Package.Signer}}{{.Subject}} · not a trusted root (shown only){{else}}unsigned{{end}}</dd></div>
+  </dl>
 </section>
 {{end}}
-{{$release := .Data.Release}}
-<form class="panel stack" method="post" enctype="multipart/form-data" action="/console/submissions/{{.Data.ID}}/release" data-upload data-csrf="{{.CSRF}}" data-return="/console/submissions/{{.Data.ID}}">
-  <label><span>Build provenance</span><input required name="source" maxlength="2048" value="{{with $release}}{{.Input.Source}}{{end}}" aria-describedby="source-help"></label>
-  <p class="muted" id="source-help">Identify the source and build that produced this exact package.</p>
-  <label><span>Release licence</span><input required name="licence" maxlength="256" value="{{with $release}}{{.Input.Licence}}{{end}}"></label>
-  <label><span>Public release notes and notices</span><textarea name="notes" rows="6">{{with $release}}{{.Input.Notes}}{{end}}</textarea></label>
-  <label><span>Private redistribution proof</span><textarea name="proof" rows="6" aria-describedby="proof-help">{{with $release}}{{printf "%s" .Proof}}{{end}}</textarea></label>
-  <p class="muted" id="proof-help">Required for classic SIS packages: paste the permission or licence evidence covering these exact bytes and bundled components. Only you and the reviewer can see it.</p>
-  <label><span>Package (.sis, .sisx or a signed .npk, up to 64 MiB)</span><input required type="file" name="file" accept=".sis,.sisx,.npk" aria-describedby="package-help"></label>
-  <p class="muted" id="package-help">An .npk must be signed with one of <a href="/console/keys">your registered keys</a> and use your reserved UIDs.</p>
-  <div><button class="button">Stage package</button></div>
+{{end}}
+
+{{define "release"}}
+{{template "head" .}}
+{{$item := .Data.Submission}}
+<p><a href="/console/submissions/{{$item.ID}}">← Back to the listing</a></p>
+<div class="page-head">
+  <div><h1>{{if $item.Listing.Name}}{{$item.Listing.Name}}{{else}}{{$item.Slug}}{{end}} · New release</h1>
+  <p class="muted">Upload a .npk (NeoSymbian) or a .sis/.sisx (classic). The server reads the package; you fill in the notes.</p></div>
+  {{if $item.Release}}<div class="actions"><button form="submit-form" class="button">Submit for review</button></div>{{end}}
+</div>
+<form id="submit-form" method="post" action="/console/submissions/{{$item.ID}}/submit"><input type="hidden" name="csrf" value="{{.CSRF}}"></form>
+<noscript><p class="error">Enable JavaScript to upload a package from this page.</p></noscript>
+{{with $item.Release}}
+<section class="panel row">
+  <span class="tile" aria-hidden="true"><svg class="ic"><use href="#g-check"/></svg></span>
+  <div><strong>{{$item.Slug}}-{{version .Version}}.{{.Format}}</strong>
+  <p class="sub">{{size .Size}} · sha256 <code>{{short .SHA256}}</code>{{if eq .Format "npk"}} · developer signature valid{{end}}</p></div>
+</section>
+{{template "package-facts" $.Data}}
+<section class="panel stack">
+  <h2>Capabilities</h2>
+  <div class="chips">{{range .Capabilities}}<span class="chip {{if has $.Data.Added .}}new{{end}}">{{.}}{{if has $.Data.Added .}} · NEW{{end}}</span>{{else}}<span class="muted">None</span>{{end}}</div>
+  <p class="hint">User-grantable capabilities are shown to the user at install. A capability new since the last release is flagged for the reviewer and asks the user again on update. System capabilities need the reviewer's approval.</p>
+</section>
+{{end}}
+{{$release := $item.Release}}
+<form class="panel stack" method="post" enctype="multipart/form-data" action="/console/submissions/{{$item.ID}}/release" data-upload data-csrf="{{.CSRF}}" data-return="/console/submissions/{{$item.ID}}/release">
+  <h2>{{if $release}}Replace the package{{else}}Package{{end}}</h2>
+  <label><span>Package (.npk, .sis or .sisx, up to 64 MiB)</span><input required type="file" name="file" accept=".sis,.sisx,.npk" aria-describedby="package-help"></label>
+  <p class="hint" id="package-help">An .npk must be signed with one of <a href="/console/keys">your registered keys</a> and use your reserved UIDs.</p>
+  <label><span>What’s new</span><textarea name="notes" rows="4">{{with $release}}{{.Input.Notes}}{{end}}</textarea></label>
+  <div class="fields">
+    <label><span>Build provenance</span><input required name="source" maxlength="2048" value="{{with $release}}{{.Input.Source}}{{end}}" aria-describedby="source-help"><span class="hint" id="source-help">The source and build that produced these exact bytes.</span></label>
+    <label><span>Release licence</span><input required name="licence" maxlength="256" value="{{with $release}}{{.Input.Licence}}{{end}}"></label>
+  </div>
+  <label><span>Private redistribution proof</span><textarea name="proof" rows="4" aria-describedby="proof-help">{{with $release}}{{printf "%s" .Proof}}{{end}}</textarea></label>
+  <p class="hint" id="proof-help">Required for classic SIS packages: the permission or licence evidence covering these bytes and bundled components. Only you and the reviewer see it.</p>
+  <div class="actions"><button class="button secondary">Save draft</button></div>
   <p class="error upload-error" role="alert" hidden></p>
 </form>
 <script defer src="/store-assets/upload.js"></script>
@@ -136,97 +218,104 @@
 
 {{define "queue"}}
 {{template "head" .}}
-<h1>Review queue</h1>
-<p><a href="/console/reports">Reported reviews</a></p>
-<div class="panel stack">
-{{range .Data}}
-  <article class="row release-row">
-    <div><h2><a href="/console/review/{{.ID}}">{{.Listing.Name}}</a></h2><p class="muted">{{.Slug}} · @{{.OwnerLogin}}{{if .HasRelease}} · Package release{{else}} · Listing edit{{end}}</p></div>
-    {{template "status" .Status}}
-  </article>
+<div class="page-head"><div><h1>Review queue</h1><p class="muted">{{len .Data.Items}} waiting · {{len .Data.Reports}} reported reviews</p></div></div>
+<section class="panel">
+{{if .Data.Items}}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">Release</th><th scope="col">Developer</th><th scope="col">Format</th><th scope="col">What</th><th scope="col">Waiting</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>{{range .Data.Items}}<tr>
+      <td><strong>{{if .Listing.Name}}{{.Listing.Name}}{{else}}{{.Slug}}{{end}}</strong>{{with .Release}} {{version .Version}}{{end}}<span class="sub"> · {{.Slug}}</span></td>
+      <td>@{{.OwnerLogin}}</td>
+      <td>{{with .Release}}{{.Format}}{{else}}listing{{end}}</td>
+      <td>{{.What}}{{range .Added}} · <span class="chip new">+{{.}}</span>{{end}}</td>
+      <td>{{ago .UpdatedAt}}</td>
+      <td class="end"><a class="button secondary" href="/console/review/{{.ID}}">Review</a></td>
+    </tr>{{end}}</tbody>
+  </table></div>
 {{else}}
-  <p class="muted">There are no submissions waiting for review.</p>
+  <p class="muted">Nothing is waiting for review.</p>
 {{end}}
-</div>
+</section>
+<section class="panel stack">
+  <h2>Reported reviews · {{len .Data.Reports}}</h2>
+  {{range .Data.Reports}}{{template "report-row" (reportRow . $.CSRF "queue")}}{{else}}<p class="muted">No reported or hidden reviews.</p>{{end}}
+</section>
 {{template "foot" .}}
+{{end}}
+
+{{define "report-row"}}
+<div class="row review-item">
+  <div class="stack">
+    <p><a href="/apps/{{.Report.AppID}}">{{.Report.AppID}}</a> · <span class="stars">{{.Report.Stars}} ★</span> · device {{slice .Report.Key 0 4}}{{if .Report.Hidden}} · <span class="status rejected">hidden</span>{{end}}{{if .Report.Reports}} · reported {{.Report.Reports}}×{{end}}</p>
+    <p class="prose">“{{.Report.Text}}”</p>
+    {{range .Report.Reasons}}<p class="sub">Reason: {{.}}</p>{{end}}
+  </div>
+  <form class="actions" method="post" action="/console/ratings/{{.Report.AppID}}/{{.Report.Key}}">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="return" value="{{.Return}}">
+    {{if .Report.Hidden}}<button name="action" value="show" class="button secondary">Show</button>{{else}}<button name="action" value="hide" class="button danger">Hide</button>
+    <button name="action" value="show" class="button secondary">Keep</button>{{end}}
+  </form>
+</div>
 {{end}}
 
 {{define "review"}}
 {{template "head" .}}
 {{$review := .Data}}
 {{$item := .Data.Submission}}
-<p>{{if .Data.AdminView}}<a href="/console/review">Review queue</a>{{else}}<a href="/console/">My apps</a>{{end}}</p>
-<div class="row"><h1>{{if $item.Listing.Name}}{{$item.Listing.Name}}{{else}}{{$item.Slug}}{{end}}</h1>{{template "status" $item.Status}}</div>
-<p class="muted digest">{{$item.Slug}} · @{{$item.OwnerLogin}}</p>
+<p>{{if .Data.AdminView}}<a href="/console/review">← Review queue</a>{{else}}<a href="/console/">← My apps</a>{{end}}</p>
+<div class="page-head">
+  <div>
+    <h1>{{if $item.Listing.Name}}{{$item.Listing.Name}}{{else}}{{$item.Slug}}{{end}}{{with $item.Release}} {{version .Version}}{{end}}</h1>
+    <p class="muted">{{with $item.Release}}{{$item.Slug}}-{{version .Version}}.{{.Format}} · {{size .Size}} · {{else}}Listing edit · {{end}}by @{{$item.OwnerLogin}} {{template "status" $item.Status}}</p>
+  </div>
+</div>
 {{if $item.ReviewNote}}<section class="panel stack"><h2>Review note</h2><p class="prose">{{$item.ReviewNote}}</p></section>{{end}}
 <section class="panel stack">
   <h2>Proposed listing</h2>
   <p>{{$item.Listing.Summary}}</p>
   {{if $item.Listing.Description}}<p class="prose">{{$item.Listing.Description}}</p>{{end}}
-  <dl class="facts"><dt>Category</dt><dd>{{$item.Listing.Category}}</dd><dt>Type</dt><dd>{{$item.Listing.Kind}}</dd>
-  {{if $item.Listing.Licence}}<dt>Licence</dt><dd>{{$item.Listing.Licence}}</dd>{{end}}
-  {{if $item.Listing.SourceURL}}<dt>Source</dt><dd><a href="{{$item.Listing.SourceURL}}" rel="noreferrer">{{$item.Listing.SourceURL}}</a></dd>{{end}}</dl>
+  <dl class="facts">
+    <div><dt>category</dt><dd>{{$item.Listing.Category}} · {{$item.Listing.Kind}}</dd></div>
+    {{if $item.Listing.Licence}}<div><dt>licence</dt><dd>{{$item.Listing.Licence}}</dd></div>{{end}}
+    {{if $item.Listing.SourceURL}}<div><dt>source</dt><dd><a href="{{$item.Listing.SourceURL}}" rel="noreferrer">{{$item.Listing.SourceURL}}</a></dd></div>{{end}}
+  </dl>
   <ul class="screenshots">
   {{range .Data.Artwork}}{{if .Media.SHA256}}<li><img src="/console/submissions/{{$item.ID}}/media/{{.Name}}" alt="{{.Label}} preview" loading="lazy"></li>{{end}}{{end}}
   </ul>
 </section>
 {{with $item.Release}}
+{{template "package-facts" $review}}
 <section class="panel stack">
-  <h2>{{if eq .Format "npk"}}Extracted .npk manifest{{else}}Extracted SIS metadata{{end}}</h2>
-  <dl class="facts">
-    {{if $review.Package.Name}}<dt>Package name</dt><dd>{{$review.Package.Name}}</dd>{{end}}
-    <dt>Version</dt><dd>{{printf "%d.%d.%d" (index .Version 0) (index .Version 1) (index .Version 2)}}{{if eq .Format "npk"}} · code {{.Code}}{{end}}</dd>
-    <dt>UID</dt><dd>{{printf "0x%08X" .UID}}</dd>
-    <dt>Vendor</dt><dd>{{.Vendor}}</dd>
-    <dt>Format</dt><dd>{{.Format}} · {{size .Size}}</dd>
-    {{if eq .Format "npk"}}
-    <dt>App key</dt><dd>{{.Key}}</dd>
-    <dt>ABI</dt><dd>{{.ABI}}</dd>
-    <dt>Devices</dt><dd>{{range $i, $d := .Devices}}{{if $i}}, {{end}}{{$d}}{{else}}All{{end}}</dd>
-    <dt>Signer key</dt><dd><code class="digest">{{.SignerKey}}</code></dd>
-    {{if $review.NPK.Resident}}<dt>Resident</dt><dd>Yes: started at every boot (needs review)</dd>{{end}}
-    {{end}}
-    {{if $review.Package.InstallType}}<dt>Install type</dt><dd>{{$review.Package.InstallType}}</dd>{{end}}
-    {{if $review.Package.Signer}}<dt>Legacy signer</dt><dd>{{$review.Package.Signer.Subject}} (informational)</dd>{{end}}
-    <dt>SHA-256</dt><dd><code class="digest">{{.SHA256}}</code></dd>
-  </dl>
-  {{if eq .Format "npk"}}
-  <details><summary>Executables and files</summary>
-    <ul>{{range $review.NPK.Exes}}<li>{{.File}} · SID {{printf "0x%08X" .SID}} · VID {{printf "0x%08X" .VID}} · {{range $i, $c := .Caps}}{{if $i}}, {{end}}{{$c}}{{else}}no capabilities{{end}}</li>{{end}}</ul>
-    <ul>{{range $review.NPK.Files}}<li><code>{{.Target}}</code> · {{.Op}}{{if .Src}} · {{size .Size}}{{end}}</li>{{end}}</ul>
-  </details>
-  {{end}}
-  <div class="fields">
-    <div><h3>Requested capabilities</h3><ul>{{range .Capabilities}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></div>
-    <div><h3>Added</h3><ul>{{range $review.Added}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></div>
-    <div><h3>Removed</h3><ul>{{range $review.Removed}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></div>
-  </div>
-  {{if $review.SystemCaps}}<p class="muted">System capabilities are granted only where the reviewer ticks them below; user capabilities come from the consent screen.</p>{{else}}<p class="muted">The package asks for user capabilities only; the phone's consent screen grants them.</p>{{end}}
+  <h2>Capabilities in the EXE headers</h2>
+  <div class="chips">{{range .Capabilities}}<span class="chip {{if has $review.Added .}}new{{end}}">{{.}}{{if has $review.Added .}} · NEW{{end}}</span>{{else}}<span class="muted">None</span>{{end}}</div>
+  {{if $review.Removed}}<p class="hint">Removed since the last release: {{range $i, $c := $review.Removed}}{{if $i}}, {{end}}{{$c}}{{end}}</p>{{end}}
+  <p class="hint">{{if $review.SystemCaps}}System capabilities are granted only where the reviewer ticks them below; user capabilities come from the phone's consent screen.{{else}}All user-grantable · no system capabilities requested.{{end}}</p>
 </section>
 <section class="panel stack">
-  <h2>Redistribution</h2>
+  <h2>Redistribution (NS12)</h2>
   <dl class="facts">
-    <dt>Provenance</dt><dd>{{.Input.Source}}</dd>
-    <dt>Release licence</dt><dd>{{.Input.Licence}}</dd>
+    <div><dt>licence</dt><dd>{{.Input.Licence}}</dd></div>
+    <div><dt>provenance</dt><dd>{{.Input.Source}}</dd></div>
+    <div><dt>sha256</dt><dd><code class="digest">{{.SHA256}}</code></dd></div>
   </dl>
-  {{if .Input.Notes}}<details><summary>Public release notes and notices</summary><p class="prose">{{.Input.Notes}}</p></details>{{end}}
-  <details><summary>Private redistribution proof</summary><p class="prose">{{printf "%s" .Proof}}</p></details>
+  {{if .Input.Notes}}<details><summary>What’s new and notices</summary><p class="prose">{{.Input.Notes}}</p></details>{{end}}
+  <details {{if $review.AdminView}}open{{end}}><summary>Private redistribution proof</summary><p class="prose">{{printf "%s" .Proof}}</p></details>
 </section>
 {{end}}
 {{if and .Data.AdminView (eq $item.Status "pending")}}
 <form class="panel stack" method="post" action="/console/review/{{$item.ID}}">
-  <h2>Decision</h2>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label><span>Review note</span><textarea name="note" rows="4" maxlength="8000" aria-describedby="review-note-help"></textarea></label>
-  <p id="review-note-help" class="muted">A note is required when requesting changes, rejecting, or approving your own submission.</p>
   {{if .Data.SystemCaps}}<fieldset><legend>Grant system capabilities on approval</legend>
-    {{range .Data.SystemCaps}}<label><input type="checkbox" name="cap" value="{{.}}"> {{.}}</label>{{end}}
+    {{range .Data.SystemCaps}}<label class="check"><input type="checkbox" name="cap" value="{{.}}"> {{.}}</label>{{end}}
   </fieldset>{{end}}
-  <div class="row decisions">
-    <button name="decision" value="approve" class="button">Approve</button>
+  <label><span>Note to the developer</span><textarea name="note" rows="4" maxlength="8000" aria-describedby="review-note-help"></textarea></label>
+  <p id="review-note-help" class="hint">Required to ask for changes, to reject, or to approve your own submission.</p>
+  <div class="actions">
+    <button name="decision" value="reject" class="button danger">Reject</button>
     <button name="decision" value="changes" class="button secondary">Ask for changes</button>
-    <button name="decision" value="reject" class="button secondary">Reject</button>
+    <button name="decision" value="approve" class="button"><svg class="ic" aria-hidden="true"><use href="#g-check"/></svg>Approve and sign</button>
   </div>
+  <p class="hint">Approve countersigns the package hash with the store key and adds it to the signed index.</p>
 </form>
 {{else if and (not .Data.AdminView) (or (eq $item.Status "changes_requested") (eq $item.Status "rejected"))}}
 <form method="post" action="/console/submissions/{{$item.ID}}/revise">
@@ -239,27 +328,34 @@
 
 {{define "keys"}}
 {{template "head" .}}
-<p><a href="/console/">My apps</a></p>
-<h1>Signing keys and UIDs</h1>
+<div class="page-head"><div><h1>Signing keys</h1><p class="muted">NeoSymbian (.npk) apps are signed with your Ed25519 key and use store-assigned UIDs.</p></div></div>
 <section class="panel stack">
-  <h2>UIDs</h2>
-  {{range .Data.Ranges}}<p><code>{{.}}</code></p>{{else}}
-  <p class="muted">NeoSymbian apps use store-assigned UIDs. Reserve a block of 256 for your package UIDs and every EXE's UID3 and SID.</p>
+  <h2>UID range</h2>
+  {{range .Data.Ranges}}<p><code>{{.}}</code> · 256 UIDs for package UIDs and every EXE's UID3 and SID</p>{{else}}
+  <p class="muted">Reserve a block of 256 UIDs for your package UIDs and every EXE's UID3 and SID.</p>
   <form method="post" action="/console/uids"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button">Reserve UIDs</button></form>
   {{end}}
 </section>
 <section class="panel stack">
-  <h2>Signing keys</h2>
-  <p class="muted">An .npk is accepted when its META/SIGNATURE key is one of your active keys. Revoking a key keeps the releases it signed.</p>
-  {{range .Data.Keys}}<article class="row release-row">
-    <div><strong>{{.Label}}</strong><p class="muted"><code class="digest">{{.PubKey}}</code> · added {{.CreatedAt.Format "2006-01-02"}}{{with .RevokedAt}} · revoked {{.Format "2006-01-02"}}{{end}}</p></div>
-    {{if not .RevokedAt}}<form method="post" action="/console/keys/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="button secondary">Revoke</button></form>{{end}}
-  </article>{{else}}<p class="muted">You have no keys yet.</p>{{end}}
+  <h2>Keys</h2>
+  <p class="hint">An .npk is accepted when its META/SIGNATURE key is one of your active keys. Revoking a key keeps the releases it signed.</p>
+  {{if .Data.Keys}}<div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">Label</th><th scope="col">Public key</th><th scope="col">Added</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>{{range .Data.Keys}}<tr>
+      <td><strong>{{.Label}}</strong></td>
+      <td><code class="digest">{{.PubKey}}</code></td>
+      <td>{{.CreatedAt.Format "2006-01-02"}}</td>
+      <td>{{with .RevokedAt}}<span class="status rejected">revoked {{.Format "2006-01-02"}}</span>{{else}}<span class="status live">active</span>{{end}}</td>
+      <td class="end">{{if not .RevokedAt}}<form method="post" action="/console/keys/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="button secondary">Revoke</button></form>{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>{{else}}<p class="muted">You have no keys yet.</p>{{end}}
   <form class="stack" method="post" action="/console/keys">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label><span>Label</span><input required name="label" maxlength="64" placeholder="Build machine"></label>
-    <label><span>Ed25519 public key (64 hex digits or base64)</span><input required name="pubkey" maxlength="100" class="digest"></label>
-    <div><button class="button">Add key</button></div>
+    <div class="fields">
+      <label><span>Label</span><input required name="label" maxlength="64" placeholder="Build machine"></label>
+      <label><span>Ed25519 public key (64 hex digits or base64)</span><input required name="pubkey" maxlength="100" class="mono"></label>
+    </div>
+    <div><button class="button"><svg class="ic" aria-hidden="true"><use href="#g-key"/></svg>Add key</button></div>
   </form>
 </section>
 {{template "foot" .}}
@@ -267,25 +363,94 @@
 
 {{define "reports"}}
 {{template "head" .}}
-<p><a href="/console/review">Review queue</a></p>
+<p><a href="/console/review">← Review queue</a></p>
 <h1>Reported reviews</h1>
-<div class="panel stack">
-{{range .Data}}
-  <article class="row release-row">
-    <div>
-      <p><a href="/apps/{{.AppID}}">{{.AppID}}</a> · {{.Stars}} ★ · Device {{slice .Key 0 4}}{{if .Hidden}} · hidden{{end}}{{if .Reports}} · {{.Reports}} open report(s){{end}}</p>
-      <p class="prose">{{.Text}}</p>
-      {{range .Reasons}}<p class="muted">Reason: {{.}}</p>{{end}}
-    </div>
-    <form method="post" action="/console/ratings/{{.AppID}}/{{.Key}}">
-      <input type="hidden" name="csrf" value="{{$.CSRF}}">
-      {{if .Hidden}}<button name="action" value="show" class="button secondary">Show</button>{{else}}<button name="action" value="hide" class="button">Hide</button>
-      <button name="action" value="show" class="button secondary">Keep</button>{{end}}
-    </form>
+<section class="panel stack">
+{{range .Data}}{{template "report-row" (reportRow . $.CSRF "")}}{{else}}<p class="muted">No reported or hidden reviews.</p>{{end}}
+</section>
+{{template "foot" .}}
+{{end}}
+
+{{define "reviews"}}
+{{template "head" .}}
+<div class="page-head">
+  <div><h1>Reviews</h1><p class="muted">Ratings and reviews that phones posted for your apps. Reported reviews are moderated by the store.</p></div>
+  {{if .Data.Apps}}<form class="row" method="get" action="/console/reviews">
+    <label><span>App</span><select name="app"><option value="">All apps</option>{{range .Data.Apps}}<option value="{{.ID}}" {{if eq $.Data.App .ID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+    <button class="button secondary">Show</button>
+  </form>{{end}}
+</div>
+<section class="panel stack">
+{{range .Data.Reviews}}
+  <article class="review-item stack">
+    <p><span class="stars">{{.Stars}} ★</span> · <a href="/apps/{{.AppID}}">{{.AppID}}</a> · version {{.Version}} · device {{.Device}} · {{.UpdatedAt.Format "2006-01-02"}}{{if .Hidden}} · <span class="status rejected">hidden by the store</span>{{end}}</p>
+    {{if .Text}}<p class="prose">{{.Text}}</p>{{end}}
   </article>
 {{else}}
-  <p class="muted">No reported or hidden reviews.</p>
+  <p class="muted">No reviews yet.</p>
 {{end}}
+</section>
+{{template "foot" .}}
+{{end}}
+
+{{define "developers"}}
+{{template "head" .}}
+<div class="page-head"><div><h1>Developers</h1><p class="muted">{{len .Data}} console accounts</p></div></div>
+<section class="panel">
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">Developer</th><th scope="col">Apps</th><th scope="col">Active keys</th><th scope="col">UID range</th><th scope="col">Last activity</th><th scope="col">Status</th></tr></thead>
+    <tbody>{{range .Data}}<tr>
+      <td><a href="/console/developers/{{.ID}}"><strong>@{{.Login}}</strong></a><span class="sub"> · {{.ID}}</span></td>
+      <td class="num">{{.Apps}}</td>
+      <td class="num">{{.ActiveKeys}}</td>
+      <td>{{range .Ranges}}<code>{{.}}</code> {{else}}—{{end}}</td>
+      <td>{{with .LastActivity}}{{ago .}} ago{{else}}—{{end}}</td>
+      <td>{{if .SuspendedAt}}<span class="status suspended">Suspended</span>{{else}}<span class="status live">Active</span>{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+</section>
+{{template "foot" .}}
+{{end}}
+
+{{define "developer"}}
+{{template "head" .}}
+{{$dev := .Data.Developer}}
+<p><a href="/console/developers">← Developers</a></p>
+<div class="page-head"><div><h1>@{{$dev.Login}}</h1>
+  <p class="muted">GitHub {{$dev.ID}} · {{$dev.Apps}} apps · {{$dev.ActiveKeys}} active keys{{range $dev.Ranges}} · <code>{{.}}</code>{{end}}</p></div>
+  {{if $dev.SuspendedAt}}<span class="status suspended">Suspended {{$dev.SuspendedAt.Format "2006-01-02"}}</span>{{else}}<span class="status live">Active</span>{{end}}
 </div>
+<form class="panel stack" method="post" action="/console/developers/{{$dev.ID}}/suspend">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{if $dev.SuspendedAt}}
+  <h2>Suspended</h2>
+  <p class="prose">{{$dev.SuspendedNote}}</p>
+  <label><span>Note for the audit log</span><textarea required name="note" rows="2" maxlength="2000"></textarea></label>
+  <div><button name="action" value="unsuspend" class="button secondary">Unsuspend</button></div>
+  {{else}}
+  <h2>Suspend</h2>
+  <p class="hint">Signs the developer out and blocks sign-in. Their submissions waiting for review go back to them with this note. Live apps stay listed.</p>
+  <label><span>Note to the developer</span><textarea required name="note" rows="2" maxlength="2000"></textarea></label>
+  <div><button name="action" value="suspend" class="button danger">Suspend</button></div>
+  {{end}}
+</form>
+<section class="panel stack">
+  <h2>Signing keys</h2>
+  {{if .Data.Keys}}<div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">Label</th><th scope="col">Public key</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>{{range .Data.Keys}}<tr>
+      <td>{{.Label}}</td><td><code class="digest">{{.PubKey}}</code></td>
+      <td>{{with .RevokedAt}}<span class="status rejected">revoked {{.Format "2006-01-02"}}</span>{{else}}<span class="status live">active</span>{{end}}</td>
+      <td class="end">{{if not .RevokedAt}}<form method="post" action="/console/developers/{{$dev.ID}}/keys/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="button secondary">Revoke</button></form>{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>{{else}}<p class="muted">No keys.</p>{{end}}
+</section>
+<section class="panel stack">
+  <h2>Submissions</h2>
+  {{range .Data.Submissions}}<div class="row release-row">
+    <span>{{if eq .Status "draft"}}<strong>{{if .Listing.Name}}{{.Listing.Name}}{{else}}{{.Slug}}{{end}}</strong>{{else}}<a href="/console/review/{{.ID}}"><strong>{{if .Listing.Name}}{{.Listing.Name}}{{else}}{{.Slug}}{{end}}</strong></a>{{end}}<span class="sub"> · {{.Slug}} · {{.UpdatedAt.Format "2006-01-02"}}</span></span>
+    {{template "status" .Status}}
+  </div>{{else}}<p class="muted">No submissions.</p>{{end}}
+</section>
 {{template "foot" .}}
 {{end}}

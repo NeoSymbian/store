@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NeoSymbian/store/server/internal/catalog"
 	"github.com/NeoSymbian/store/server/internal/db"
@@ -129,9 +130,14 @@ func TestConsoleViewsRenderPrivateFieldsAndReviewDiff(t *testing.T) {
 	}{
 		{"dashboard", dashboardPage{Submissions: []db.Submission{item}}, "/console/submissions/3"},
 		{"editor", editorPage{Submission: item, Artwork: artwork(item)}, "Screenshot 8"},
-		{"release", item, "private &lt;clearance&gt;"},
-		{"queue", []db.Submission{item}, "· Package release"},
+		{"release", describeReview(item, false), "private &lt;clearance&gt;"},
+		{"queue", queuePage{Items: queueRows([]db.Submission{item})}, "+New"},
 		{"review", describeReview(item, true), "Example package"},
+		{"keys", keysPage{Ranges: []db.UIDRange{{First: 0xE1000000, Last: 0xE10000FF}}}, "0xE1000000–0xE10000FF"},
+		{"reviews", reviewsPage{Reviews: []db.OwnerReview{{AppID: "example", Device: "77AB", Stars: 4, Text: "Nice <b>"}}}, "Nice &lt;b&gt;"},
+		{"developers", []db.Developer{{ID: 7, Login: "dev", SuspendedNote: "x", SuspendedAt: &time.Time{}}}, "Suspended"},
+		{"developer", developerPage{Developer: db.Developer{ID: 7, Login: "dev"}}, `action="/console/developers/7/suspend"`},
+		{"pick-release", releasePickPage{Apps: []catalog.Summary{{ID: "example", Name: "Ёxample"}}}, `value="release"`},
 	} {
 		t.Run(entry.view, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -193,5 +199,76 @@ func TestBoundedUploadRejectsOversizeBeforeReader(t *testing.T) {
 	})
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("upload status %d", rec.Code)
+	}
+}
+
+func TestConsoleNavShowsAdminItemsOnlyToAdmins(t *testing.T) {
+	for _, admin := range []bool{false, true} {
+		rec := httptest.NewRecorder()
+		render(rec, http.StatusOK, "keys", page{Title: "Keys", Console: true, Nav: "keys", Login: "dev", CSRF: "t", Admin: admin, Data: keysPage{}})
+		body := rec.Body.String()
+		if strings.Contains(body, `href="/console/developers"`) != admin || strings.Contains(body, "ADMIN") != admin {
+			t.Fatalf("admin=%v: admin items shown=%v", admin, !admin)
+		}
+		if !strings.Contains(body, `<a href="/console/keys" aria-current="page">`) {
+			t.Fatal("the current page is not marked in the sidebar")
+		}
+	}
+}
+
+func TestDashboardRows(t *testing.T) {
+	view := dashboard(
+		[]catalog.Summary{{ID: "tasks", Name: "Tasks"}},
+		[]db.Submission{{ID: 1, Slug: "tasks", Status: "pending"}, {ID: 2, Slug: "tasks", Status: "approved"}, {ID: 3, Slug: "timer", Status: "draft"}},
+		map[string]int64{"tasks": 8410},
+	)
+	if len(view.Apps) != 1 || view.Apps[0].Installs != 8410 || view.Waiting != 1 || len(view.Submissions) != 2 {
+		t.Fatalf("unexpected dashboard %+v", view)
+	}
+}
+
+func TestQueueRowsWhat(t *testing.T) {
+	rows := queueRows([]db.Submission{
+		{Release: &catalog.PreparedRelease{Input: catalog.ReleaseInput{Licence: "GPL-2.0"}}},
+		{BaseListed: true, Release: &catalog.PreparedRelease{Capabilities: []string{"Location", "ReadUserData"}},
+			PreviousCapabilities: []string{"ReadUserData"}},
+		{BaseListed: true},
+	})
+	if rows[0].What != "new · GPL-2.0" || rows[1].What != "update" || len(rows[1].Added) != 1 || rows[1].Added[0] != "Location" ||
+		rows[2].What != "listing edit" {
+		t.Fatalf("unexpected rows %+v", rows)
+	}
+}
+
+type reviewsWorkflow struct {
+	Workflow
+	app string
+}
+
+func (f *reviewsWorkflow) OwnedApps(context.Context, int64) ([]catalog.Summary, error) {
+	return []catalog.Summary{{ID: "mine", Name: "Mine"}}, nil
+}
+
+func (f *reviewsWorkflow) DeveloperReviews(_ context.Context, _ int64, app string) ([]db.OwnerReview, error) {
+	f.app = app
+	return []db.OwnerReview{{AppID: "mine", Stars: 5, Text: "Great"}}, nil
+}
+
+func TestOwnerReviewsOnlyForOwnApps(t *testing.T) {
+	flow := &reviewsWorkflow{}
+	site := New(&fakeCatalogue{}, flow)
+	for _, tc := range []struct {
+		query  string
+		status int
+	}{{"?app=other", http.StatusNotFound}, {"?app=mine", http.StatusOK}, {"", http.StatusOK}} {
+		flow.app = "unset"
+		rec := httptest.NewRecorder()
+		site.ownerReviews(rec, httptest.NewRequest(http.MethodGet, "/console/reviews"+tc.query, nil))
+		if rec.Code != tc.status {
+			t.Fatalf("%q: status %d, want %d", tc.query, rec.Code, tc.status)
+		}
+		if tc.status == http.StatusNotFound && flow.app != "unset" {
+			t.Fatal("read reviews of an app the developer does not own")
+		}
 	}
 }

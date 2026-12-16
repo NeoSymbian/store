@@ -41,6 +41,8 @@ func (s *Site) RegisterPublic(mux *http.ServeMux) {
 	mux.HandleFunc("GET /store-assets/store.css", asset("store.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /store-assets/upload.js", asset("upload.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /store-assets/favicon.svg", asset("favicon.svg", "image/svg+xml"))
+	mux.HandleFunc("GET /store-assets/inter.ttf", asset("inter.ttf", "font/ttf"))
+	mux.HandleFunc("GET /store-assets/inter.ttf.license", asset("inter.ttf.license", "text/plain; charset=utf-8"))
 }
 
 func (s *Site) browse(w http.ResponseWriter, r *http.Request) {

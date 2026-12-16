@@ -43,6 +43,11 @@ type Workflow interface {
 	UIDRanges(ctx context.Context, githubID int64) ([]db.UIDRange, error)
 	Reports(ctx context.Context) ([]catalog.Report, error)
 	SetRatingHidden(ctx context.Context, adminID int64, appID string, key []byte, hidden bool) error
+	AppInstalls(ctx context.Context, githubID int64) (map[string]int64, error)
+	DeveloperReviews(ctx context.Context, githubID int64, app string) ([]db.OwnerReview, error)
+	Developers(ctx context.Context) ([]db.Developer, error)
+	Developer(ctx context.Context, githubID int64) (db.Developer, error)
+	SetSuspended(ctx context.Context, adminID, githubID int64, suspended bool, note string) error
 }
 
 type keysPage struct {
@@ -50,8 +55,43 @@ type keysPage struct {
 	Ranges []db.UIDRange
 }
 
+type appRow struct {
+	catalog.Summary
+	Installs int64
+}
+
 type dashboardPage struct {
-	Apps        []catalog.Summary
+	Apps        []appRow
+	Submissions []db.Submission
+	Waiting     int
+}
+
+type releasePickPage struct {
+	Apps   []catalog.Summary
+	Drafts []db.Submission
+}
+
+// queueRow is one release or listing edit waiting for review, with the board's "What" summary.
+type queueRow struct {
+	db.Submission
+	What  string
+	Added []string
+}
+
+type queuePage struct {
+	Items   []queueRow
+	Reports []catalog.Report
+}
+
+type reviewsPage struct {
+	Apps    []catalog.Summary
+	App     string
+	Reviews []db.OwnerReview
+}
+
+type developerPage struct {
+	Developer   db.Developer
+	Keys        []db.DevKey
 	Submissions []db.Submission
 }
 
@@ -99,11 +139,18 @@ func (s *Site) RegisterConsole(mux *http.ServeMux, login *auth.Auth) {
 	mux.Handle("POST /console/uids", login.Require(http.HandlerFunc(s.reserveUIDs)))
 	mux.Handle("GET /console/reports", login.Admin(http.HandlerFunc(s.reports)))
 	mux.Handle("POST /console/ratings/{app}/{key}", login.Admin(http.HandlerFunc(s.moderate)))
+	mux.Handle("GET /console/release", login.Require(http.HandlerFunc(s.newRelease)))
+	mux.Handle("GET /console/reviews", login.Require(http.HandlerFunc(s.ownerReviews)))
+	mux.Handle("GET /console/developers", login.Admin(http.HandlerFunc(s.developers)))
+	mux.Handle("GET /console/developers/{id}", login.Admin(http.HandlerFunc(s.developer)))
+	mux.Handle("POST /console/developers/{id}/suspend", login.Admin(http.HandlerFunc(s.suspend)))
+	mux.Handle("POST /console/developers/{id}/keys/{key}/revoke", login.Admin(http.HandlerFunc(s.adminRevokeKey)))
 }
 
-func consolePage(r *http.Request, title string, data any) page {
+// consolePage fills the page chrome; nav names the sidebar item to mark as current.
+func consolePage(r *http.Request, title, nav string, data any) page {
 	actor := auth.Current(r)
-	return page{Title: title, Console: true, CSRF: actor.CSRF, Login: actor.Login, Admin: actor.Admin, Data: data}
+	return page{Title: title, Console: true, Nav: nav, CSRF: actor.CSRF, Login: actor.Login, Admin: actor.Admin, Data: data}
 }
 
 func (s *Site) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +165,30 @@ func (s *Site) dashboard(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, r, err)
 		return
 	}
-	render(w, http.StatusOK, "dashboard", consolePage(r, "My apps", dashboardPage{Apps: apps, Submissions: submissions}))
+	installs, err := s.workflow.AppInstalls(r.Context(), id)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	render(w, http.StatusOK, "dashboard", consolePage(r, "My apps", "apps", dashboard(apps, submissions, installs)))
+}
+
+// dashboard builds the My apps table: a row per live app, then a row per open or refused submission.
+func dashboard(apps []catalog.Summary, submissions []db.Submission, installs map[string]int64) dashboardPage {
+	view := dashboardPage{Apps: make([]appRow, 0, len(apps))}
+	for _, app := range apps {
+		view.Apps = append(view.Apps, appRow{Summary: app, Installs: installs[app.ID]})
+	}
+	for _, item := range submissions {
+		if item.Status == "approved" {
+			continue
+		}
+		if item.Status == "pending" {
+			view.Waiting++
+		}
+		view.Submissions = append(view.Submissions, item)
+	}
+	return view
 }
 
 func (s *Site) createDraft(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +198,42 @@ func (s *Site) createDraft(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, r, err)
 		return
 	}
+	if r.PostFormValue("next") == "release" {
+		http.Redirect(w, r, "/console/submissions/"+strconv.FormatInt(id, 10)+"/release", http.StatusSeeOther)
+		return
+	}
 	redirectSubmission(w, r, id)
+}
+
+// newRelease is the sidebar's New release: pick an app, then upload on its draft's release page.
+func (s *Site) newRelease(w http.ResponseWriter, r *http.Request) {
+	id := auth.Current(r).ID
+	apps, err := s.workflow.OwnedApps(r.Context(), id)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	submissions, err := s.workflow.Mine(r.Context(), id)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	view := releasePickPage{}
+	open := map[string]bool{}
+	for _, item := range submissions {
+		if item.Status == "draft" {
+			view.Drafts = append(view.Drafts, item)
+			open[item.Slug] = true
+		} else if item.Status == "pending" {
+			open[item.Slug] = true
+		}
+	}
+	for _, app := range apps {
+		if !open[app.ID] {
+			view.Apps = append(view.Apps, app)
+		}
+	}
+	render(w, http.StatusOK, "pick-release", consolePage(r, "New release", "release", view))
 }
 
 func redirectSubmission(w http.ResponseWriter, r *http.Request, id int64) {
@@ -161,7 +266,7 @@ func (s *Site) submission(w http.ResponseWriter, r *http.Request) {
 		s.renderEditor(w, r, item, http.StatusOK, "")
 		return
 	}
-	render(w, http.StatusOK, "review", consolePage(r, "Submission", describeReview(item, false)))
+	render(w, http.StatusOK, "review", consolePage(r, "Submission", "apps", describeReview(item, false)))
 }
 
 func (s *Site) renderEditor(w http.ResponseWriter, r *http.Request, item db.Submission, status int, message string) {
@@ -170,7 +275,7 @@ func (s *Site) renderEditor(w http.ResponseWriter, r *http.Request, item db.Subm
 		consoleError(w, r, err)
 		return
 	}
-	view := consolePage(r, "Listing editor", editorPage{Submission: item, Categories: categories, Artwork: artwork(item)})
+	view := consolePage(r, "Listing editor", "apps", editorPage{Submission: item, Categories: categories, Artwork: artwork(item)})
 	view.Error = message
 	render(w, status, "editor", view)
 }
@@ -185,7 +290,7 @@ func (s *Site) releaseEditor(w http.ResponseWriter, r *http.Request) {
 		redirectSubmission(w, r, item.ID)
 		return
 	}
-	render(w, http.StatusOK, "release", consolePage(r, "New release", item))
+	render(w, http.StatusOK, "release", consolePage(r, "New release", "release", describeReview(item, false)))
 }
 
 func (s *Site) saveListing(w http.ResponseWriter, r *http.Request) {
@@ -296,7 +401,12 @@ func (s *Site) queue(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, r, err)
 		return
 	}
-	render(w, http.StatusOK, "queue", consolePage(r, "Review queue", items))
+	reports, err := s.workflow.Reports(r.Context())
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	render(w, http.StatusOK, "queue", consolePage(r, "Review queue", "queue", queuePage{Items: queueRows(items), Reports: reports}))
 }
 
 func (s *Site) review(w http.ResponseWriter, r *http.Request) {
@@ -305,7 +415,7 @@ func (s *Site) review(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, r, err)
 		return
 	}
-	render(w, http.StatusOK, "review", consolePage(r, "Submission review", describeReview(item, true)))
+	render(w, http.StatusOK, "review", consolePage(r, "Submission review", "queue", describeReview(item, true)))
 }
 
 func (s *Site) decide(w http.ResponseWriter, r *http.Request) {
@@ -364,7 +474,7 @@ func consoleError(w http.ResponseWriter, r *http.Request, err error) {
 	if status == http.StatusInternalServerError {
 		slog.Error("Store console request failed", "error", err)
 	}
-	value := consolePage(r, http.StatusText(status), nil)
+	value := consolePage(r, http.StatusText(status), "", nil)
 	value.Error = reviewMessage(err)
 	render(w, status, "error", value)
 }
@@ -422,7 +532,7 @@ func (s *Site) keys(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, r, err)
 		return
 	}
-	render(w, http.StatusOK, "keys", consolePage(r, "Signing keys and UIDs", keysPage{Keys: keys, Ranges: ranges}))
+	render(w, http.StatusOK, "keys", consolePage(r, "Signing keys", "keys", keysPage{Keys: keys, Ranges: ranges}))
 }
 
 func (s *Site) addKey(w http.ResponseWriter, r *http.Request) {
@@ -465,7 +575,7 @@ func (s *Site) reports(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, r, err)
 		return
 	}
-	render(w, http.StatusOK, "reports", consolePage(r, "Reported reviews", items))
+	render(w, http.StatusOK, "reports", consolePage(r, "Reported reviews", "queue", items))
 }
 
 func (s *Site) moderate(w http.ResponseWriter, r *http.Request) {
@@ -483,5 +593,122 @@ func (s *Site) moderate(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/console/reports", http.StatusSeeOther)
+	target := "/console/reports"
+	if r.PostFormValue("return") == "queue" {
+		target = "/console/review"
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// queueRows summarises each waiting submission as the queue board does: new listing, update or listing edit,
+// plus the capabilities it adds and, for a new listing, its licence.
+func queueRows(items []db.Submission) []queueRow {
+	rows := make([]queueRow, 0, len(items))
+	for _, item := range items {
+		row := queueRow{Submission: item}
+		switch {
+		case !item.BaseListed:
+			row.What = "new"
+			if item.Release != nil && item.Release.Input.Licence != "" {
+				row.What += " · " + item.Release.Input.Licence
+			}
+		case item.Release != nil:
+			row.What = "update"
+		default:
+			row.What = "listing edit"
+		}
+		if item.Release != nil && item.BaseListed {
+			row.Added = difference(item.Release.Capabilities, item.PreviousCapabilities)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func (s *Site) ownerReviews(w http.ResponseWriter, r *http.Request) {
+	id := auth.Current(r).ID
+	apps, err := s.workflow.OwnedApps(r.Context(), id)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	app := r.URL.Query().Get("app")
+	if app != "" && !slices.ContainsFunc(apps, func(a catalog.Summary) bool { return a.ID == app }) {
+		consoleError(w, r, db.ErrReviewNotFound)
+		return
+	}
+	reviews, err := s.workflow.DeveloperReviews(r.Context(), id, app)
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	render(w, http.StatusOK, "reviews", consolePage(r, "Reviews", "reviews", reviewsPage{Apps: apps, App: app, Reviews: reviews}))
+}
+
+func (s *Site) developers(w http.ResponseWriter, r *http.Request) {
+	items, err := s.workflow.Developers(r.Context())
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	render(w, http.StatusOK, "developers", consolePage(r, "Developers", "developers", items))
+}
+
+func developerID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		return 0, db.ErrReviewNotFound
+	}
+	return id, nil
+}
+
+func (s *Site) developer(w http.ResponseWriter, r *http.Request) {
+	id, err := developerID(r)
+	var view developerPage
+	if err == nil {
+		view.Developer, err = s.workflow.Developer(r.Context(), id)
+	}
+	if err == nil {
+		view.Keys, err = s.workflow.Keys(r.Context(), id)
+	}
+	if err == nil {
+		view.Submissions, err = s.workflow.Mine(r.Context(), id)
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	render(w, http.StatusOK, "developer", consolePage(r, "@"+view.Developer.Login, "developers", view))
+}
+
+func (s *Site) suspend(w http.ResponseWriter, r *http.Request) {
+	id, err := developerID(r)
+	action := r.PostFormValue("action")
+	if err == nil && action != "suspend" && action != "unsuspend" {
+		err = db.ErrReviewInvalid
+	}
+	if err == nil {
+		err = s.workflow.SetSuspended(r.Context(), auth.Current(r).ID, id, action == "suspend", r.PostFormValue("note"))
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/console/developers/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+}
+
+func (s *Site) adminRevokeKey(w http.ResponseWriter, r *http.Request) {
+	id, err := developerID(r)
+	key, keyErr := strconv.ParseInt(r.PathValue("key"), 10, 64)
+	if err == nil && (keyErr != nil || key < 1) {
+		err = db.ErrReviewNotFound
+	}
+	if err == nil {
+		err = s.workflow.RevokeKey(r.Context(), auth.Current(r).ID, true, key)
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/console/developers/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 }

@@ -38,6 +38,9 @@ const (
 // ErrMissing is returned by stores for expired, missing or previously consumed credentials.
 var ErrMissing = errors.New("credential not found")
 
+// ErrSuspended is returned by SaveSession for an account an admin has suspended.
+var ErrSuspended = errors.New("account suspended")
+
 type Account struct {
 	ID    int64  `json:"id"`
 	Login string `json:"login"`

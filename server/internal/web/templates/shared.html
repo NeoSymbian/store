@@ -3,35 +3,77 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{.Title}} · NeoSymbian Store</title>
+  <title>{{.Title}} · NeoStore</title>
   <link rel="stylesheet" href="/store-assets/store.css">
   <link rel="icon" href="/store-assets/favicon.svg" type="image/svg+xml">
 </head>
-<body>
+<body class="{{if .Console}}console-page{{else}}public{{end}}">
+{{template "sprite"}}
 <a class="skip" href="#main">Skip to content</a>
-<header class="masthead">
-  <div class="container nav">
-    <a class="brand" href="/">NeoSymbian <span>Store</span></a>
-    <nav aria-label="Store navigation">
-    {{if .Login}}
-      <a href="/console/">My apps</a>
-      {{if .Admin}}<a href="/console/review">Review queue</a>{{end}}
-      <form method="post" action="/console/logout">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <button class="text-button">Sign out <span class="nav-user">@{{.Login}}</span></button>
-      </form>
-    {{else if .Console}}
-      <a href="/console/">Developer console</a>
-    {{end}}
-    </nav>
+<header class="topbar">
+  <a class="brand" href="{{if .Console}}/console/{{else}}/{{end}}">
+    <span class="brand-tile" aria-hidden="true"><svg class="ic"><use href="#g-store"/></svg></span>
+    <span class="brand-name">NeoStore</span>
+    {{if .Console}}<span class="brand-sub">Developer console</span>{{end}}
+  </a>
+  {{if .Admin}}<span class="admin-chip">ADMIN</span>{{end}}
+  <div class="topbar-end">
+  {{if .Login}}
+    <span class="user"><svg class="ic" aria-hidden="true"><use href="#g-github"/></svg><span class="user-name">{{.Login}}</span></span>
+    <form method="post" action="/console/logout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="text-button">Sign out</button>
+    </form>
+  {{else if .Console}}
+    <a href="/console/">Developer console</a>
+  {{else}}
+    <a href="/">Catalogue</a>
+  {{end}}
   </div>
 </header>
-<main class="container stack main" id="main">
+{{if .Login}}<div class="console">
+{{template "console-nav" .}}
+<main class="main" id="main">
+{{else}}<main class="main" id="main">
+{{end}}{{end}}
+
+{{define "console-nav"}}
+<nav class="sidenav" aria-label="Console">
+  <a href="/console/" {{if eq .Nav "apps"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-grid"/></svg>My apps</a>
+  <a href="/console/release" {{if eq .Nav "release"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-upload"/></svg>New release</a>
+  <a href="/console/reviews" {{if eq .Nav "reviews"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-star"/></svg>Reviews</a>
+  <a href="/console/keys" {{if eq .Nav "keys"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-key"/></svg>Signing keys</a>
+  {{if .Admin}}
+  <p class="nav-group">Admin</p>
+  <a href="/console/review" {{if eq .Nav "queue"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-flag"/></svg>Review queue</a>
+  <a href="/console/developers" {{if eq .Nav "developers"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-user"/></svg>Developers</a>
+  {{end}}
+</nav>
 {{end}}
-{{define "foot"}}</main></body></html>{{end}}
+
+{{define "foot"}}</main>{{if .Login}}</div>{{end}}</body></html>{{end}}
+
+{{define "sprite"}}<svg class="sprite" width="0" height="0" aria-hidden="true">
+ <symbol id="g-check" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor"/></g></symbol>
+ <symbol id="g-flag" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="currentColor"><path d="M5.5 21V4.5M5.5 4.5h11l-2 4 2 4h-11"/></g></symbol>
+ <symbol id="g-gamepad" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="currentColor"><path d="M7.5 7.5h9a4.5 4.5 0 0 1 4.4 5.4l-.8 4a2.4 2.4 0 0 1-4.2 1l-1.7-2h-4.4l-1.7 2a2.4 2.4 0 0 1-4.2-1l-.8-4a4.5 4.5 0 0 1 4.4-5.4z"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".6" fill="currentColor"/><circle cx="17" cy="13" r=".6" fill="currentColor"/></g></symbol>
+ <symbol id="g-github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2.5a9.5 9.5 0 0 0-3 18.5c.5.1.7-.2.7-.5v-1.7c-2.7.6-3.2-1.2-3.2-1.2-.4-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.1-.2-4.4-1.1-4.4-4.8 0-1.1.4-1.9 1-2.6-.1-.2-.4-1.2.1-2.6 0 0 .8-.3 2.6 1a9 9 0 0 1 4.8 0c1.8-1.3 2.6-1 2.6-1 .5 1.4.2 2.4.1 2.6.6.7 1 1.5 1 2.6 0 3.7-2.3 4.6-4.4 4.8.3.3.7.9.7 1.8v2.7c0 .3.2.6.7.5A9.5 9.5 0 0 0 12 2.5z"/></symbol>
+ <symbol id="g-grid" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="currentColor"><rect x="4.5" y="4.5" width="6" height="6" rx="1.2"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.2"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.2"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.2"/></g></symbol>
+ <symbol id="g-key" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="currentColor"><circle cx="8" cy="15.5" r="3.8"/><path d="M10.7 12.8 19.5 4M16 7.5l2.5 2.5M14 9.5l1.5 1.5"/></g></symbol>
+ <symbol id="g-note" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17.3V6.2l10-2.1v11.2" fill="none" stroke="currentColor"/><circle cx="6.6" cy="17.3" r="2.4" fill="none" stroke="currentColor"/><circle cx="16.6" cy="15.3" r="2.4" fill="none" stroke="currentColor"/></g></symbol>
+ <symbol id="g-refresh" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="currentColor"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/></g></symbol>
+ <symbol id="g-star" viewBox="0 0 24 24"><path d="M12 3.6l2.5 5.3 5.8.7-4.3 4 1.1 5.7L12 16.5l-5.1 2.8 1.1-5.7-4.3-4 5.8-.7z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+ <symbol id="g-store" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="currentColor"><path d="M5 8.5h14l-1 11a1.5 1.5 0 0 1-1.5 1.4h-9A1.5 1.5 0 0 1 6 19.5z"/><path d="M9 10.5V7a3 3 0 0 1 6 0v3.5"/></g></symbol>
+ <symbol id="g-upload" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="currentColor"><path d="M12 15.5v-11M7.5 9 12 4.5 16.5 9M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15"/></g></symbol>
+ <symbol id="g-user" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="currentColor"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></g></symbol>
+ <symbol id="g-star_half" viewBox="0 0 24 24"><path d="M12 3.6l2.5 5.3 5.8.7-4.3 4 1.1 5.7L12 16.5l-5.1 2.8 1.1-5.7-4.3-4 5.8-.7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 3.6v12.9l-5.1 2.8 1.1-5.7-4.3-4 5.8-.7z" fill="currentColor"/></symbol>
+ <symbol id="g-star_outline" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="currentColor"><path d="M12 3.6l2.5 5.3 5.8.7-4.3 4 1.1 5.7L12 16.5l-5.1 2.8 1.1-5.7-4.3-4 5.8-.7z"/></g></symbol>
+</svg>{{end}}
+
 {{define "status"}}
-<span class="status">{{if eq . "changes_requested"}}Changes requested{{else if eq . "draft"}}Draft{{else if eq . "pending"}}In review{{else if eq . "approved"}}Approved{{else if eq . "rejected"}}Rejected{{else}}{{.}}{{end}}</span>
+<span class="status {{.}}">{{if eq . "changes_requested"}}Changes requested{{else if eq . "draft"}}Draft{{else if eq . "pending"}}In review{{else if eq . "approved"}}Approved{{else if eq . "rejected"}}Rejected{{else if eq . "live"}}Live{{else}}{{.}}{{end}}</span>
 {{end}}
+
 {{define "error"}}
 {{template "head" .}}
 <h1>{{.Title}}</h1>

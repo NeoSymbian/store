@@ -64,13 +64,17 @@ func newGitHub(config Config, callback string) (github, error) {
 var signInPage = template.Must(template.New("sign-in").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/store-assets/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/store-assets/store.css"><title>Sign in · NeoSymbian Store</title></head>
-<body><main class="container stack"><p><a href="/">NeoSymbian Store</a></p>
-<section class="panel stack"><h1>Developer sign-in</h1>
-<p>Sign in to submit apps, update listings, and see your review status.</p>
+<link rel="stylesheet" href="/store-assets/store.css"><title>Sign in · NeoStore</title></head>
+<body><main class="signin"><section class="panel">
+<span class="brand-tile" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><g stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="currentColor"><path d="M5 8.5h14l-1 11a1.5 1.5 0 0 1-1.5 1.4h-9A1.5 1.5 0 0 1 6 19.5z"/><path d="M9 10.5V7a3 3 0 0 1 6 0v3.5"/></g></svg></span>
+<h1>NeoStore for developers</h1>
+<p class="muted">Publish NeoSymbian apps and classic S60 packages you have the right to share. Every release is reviewed before it reaches phones.</p>
 <form method="post" action="/console/auth/github/start">
-<input type="hidden" name="csrf" value="{{.}}"><button type="submit" class="button">Continue with GitHub</button>
-</form></section></main></body></html>`))
+<input type="hidden" name="csrf" value="{{.}}"><button type="submit" class="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.5a9.5 9.5 0 0 0-3 18.5c.5.1.7-.2.7-.5v-1.7c-2.7.6-3.2-1.2-3.2-1.2-.4-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.1-.2-4.4-1.1-4.4-4.8 0-1.1.4-1.9 1-2.6-.1-.2-.4-1.2.1-2.6 0 0 .8-.3 2.6 1a9 9 0 0 1 4.8 0c1.8-1.3 2.6-1 2.6-1 .5 1.4.2 2.4.1 2.6.6.7 1 1.5 1 2.6 0 3.7-2.3 4.6-4.4 4.8.3.3.7.9.7 1.8v2.7c0 .3.2.6.7.5A9.5 9.5 0 0 0 12 2.5z"/></svg>Sign in with GitHub</button>
+</form>
+<p class="hint">We read your public GitHub profile only. No passwords are stored.</p>
+<p><a href="/">Back to the catalogue</a></p>
+</section></main></body></html>`))
 
 func (a *Auth) signIn(w http.ResponseWriter, r *http.Request) {
 	csrf := cookieToken(r, signInCookie)
@@ -150,7 +154,12 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	if old := cookieToken(r, sessionCookie); old != "" {
 		previous = digest(old)
 	}
-	if err := a.store.SaveSession(r.Context(), account, digest(session), previous, time.Now().Add(sessionLifetime)); err != nil {
+	err = a.store.SaveSession(r.Context(), account, digest(session), previous, time.Now().Add(sessionLifetime))
+	if errors.Is(err, ErrSuspended) {
+		http.Error(w, "Account suspended. Contact the store owner.", http.StatusForbidden)
+		return
+	}
+	if err != nil {
 		http.Error(w, "Could not save sign-in", http.StatusServiceUnavailable)
 		return
 	}

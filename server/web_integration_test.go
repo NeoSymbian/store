@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -18,6 +19,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +154,49 @@ func checkWebPublication(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 	}
 	request(t, client, server.URL+"/dl/"+rejectedDigest, nil, 404)
 	request(t, client, downloadURL, nil, 200)
+
+	// Installs: the range from byte 0 and the full download count; the resume from byte 16 does not.
+	installs, err := repo.AppInstalls(ctx, developer)
+	check(t, err)
+	if installs[slug] != 2 {
+		t.Fatalf("installs = %d, want 2", installs[slug])
+	}
+	if _, dash := request(t, developerClient, server.URL+"/console/", nil, 200); !bytes.Contains(dash, []byte(`<td class="num">2</td>`)) {
+		t.Fatal("My apps does not show the install count")
+	}
+
+	// Suspending a developer signs them out and sends their pending submission back with the note.
+	draft = postForm(t, developerClient, server.URL, "/console/drafts", developerCSRF, url.Values{"slug": {slug}}, 303)
+	postForm(t, developerClient, server.URL, draft+"/submit", developerCSRF, nil, 303)
+	request(t, developerClient, server.URL+"/console/developers", nil, 403)
+	suspendPath := fmt.Sprintf("/console/developers/%d/suspend", developer)
+	postForm(t, ownerClient, server.URL, suspendPath, ownerCSRF, url.Values{"action": {"suspend"}}, 400)
+	postForm(t, ownerClient, server.URL, fmt.Sprintf("/console/developers/%d/suspend", owner), ownerCSRF,
+		url.Values{"action": {"suspend"}, "note": {"self"}}, 400)
+	postForm(t, ownerClient, server.URL, suspendPath, ownerCSRF, url.Values{"action": {"suspend"}, "note": {"Spam uploads"}}, 303)
+	request(t, developerClient, server.URL+"/console/", nil, 303)
+	if _, list := request(t, ownerClient, server.URL+"/console/developers", nil, 200); !bytes.Contains(list, []byte("Suspended")) {
+		t.Fatal("Developers does not show the suspension")
+	}
+	bounced, err := workflow.Get(ctx, developer, false, mustID(t, draft))
+	check(t, err)
+	if bounced.Status != "changes_requested" || bounced.ReviewNote != "Spam uploads" {
+		t.Fatalf("pending submission after suspension: %s %q", bounced.Status, bounced.ReviewNote)
+	}
+	seed := sha256.Sum256([]byte("again"))
+	if err := repo.SaveSession(ctx, auth.Account{ID: developer, Login: "fixture-developer"}, seed[:], nil,
+		time.Now().Add(time.Hour)); !errors.Is(err, auth.ErrSuspended) {
+		t.Fatalf("suspended developer got a session: %v", err)
+	}
+	postForm(t, ownerClient, server.URL, suspendPath, ownerCSRF, url.Values{"action": {"unsuspend"}, "note": {"Appeal accepted"}}, 303)
+	workflowClient(t, ctx, repo, server, developer, "fixture-developer")
+}
+
+func mustID(t *testing.T, path string) int64 {
+	t.Helper()
+	id, err := strconv.ParseInt(strings.TrimPrefix(path, "/console/submissions/"), 10, 64)
+	check(t, err)
+	return id
 }
 
 func fixtureIcon(t *testing.T, client *http.Client, origin, path, csrf string) []byte {

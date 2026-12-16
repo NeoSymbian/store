@@ -6,10 +6,18 @@ package web
 import (
 	"bytes"
 	"embed"
+	"fmt"
 	"html/template"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
+	"time"
+
+	"github.com/NeoSymbian/store/server/internal/catalog"
+	"github.com/NeoSymbian/store/server/internal/npk"
 )
 
 //go:embed templates/*.html static/*
@@ -18,7 +26,55 @@ var files embed.FS
 var views = template.Must(template.New("store").Funcs(template.FuncMap{
 	"size":         formatSize,
 	"screenNumber": func(index int) int { return index + 1 },
+	"ago":          ago,
+	"version":      func(v [3]uint32) string { return fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]) },
+	"has":          slices.Contains[[]string],
+	"langs":        langs,
+	"rating":       func(r *float64) string { return strconv.FormatFloat(*r, 'f', 1, 64) },
+	"initial":      initial,
+	"short": func(sha string) string {
+		if len(sha) < 8 {
+			return sha
+		}
+		return sha[:4] + "…" + sha[len(sha)-4:]
+	},
+	"reportRow": func(r catalog.Report, csrf, ret string) reportRow {
+		return reportRow{Report: r, CSRF: csrf, Return: ret}
+	},
 }).ParseFS(files, "templates/*.html"))
+
+// reportRow carries one reported review and its form's context into the shared "report-row" template.
+type reportRow struct {
+	Report       catalog.Report
+	CSRF, Return string
+}
+
+// initial is the letter shown on an app tile without an icon.
+func initial(name string) string {
+	for _, r := range name {
+		return strings.ToUpper(string(r))
+	}
+	return "?"
+}
+
+// ago gives a coarse age like the boards' "2 h" or "1 d".
+func ago(t time.Time) string {
+	age := time.Since(t)
+	switch {
+	case age < time.Hour:
+		return strconv.Itoa(max(1, int(age.Minutes()))) + " min"
+	case age < 48*time.Hour:
+		return strconv.Itoa(int(age.Hours())) + " h"
+	default:
+		return strconv.Itoa(int(age.Hours()/24)) + " d"
+	}
+}
+
+// langs lists the language codes of an .npk's [text] tables, sorted.
+func langs(texts map[string]npk.Text) string {
+	codes := slices.Sorted(maps.Keys(texts))
+	return strings.Join(codes, ", ")
+}
 
 type Site struct {
 	catalogue Catalogue
@@ -32,6 +88,7 @@ func New(catalogue Catalogue, workflow Workflow) *Site {
 type page struct {
 	Title   string
 	Console bool
+	Nav     string
 	CSRF    string
 	Login   string
 	Admin   bool
@@ -48,7 +105,7 @@ func render(w http.ResponseWriter, status int, view string, value page) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
@@ -63,7 +120,11 @@ func asset(name, contentType string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		if strings.HasSuffix(name, ".ttf") {
+			w.Header().Set("Cache-Control", "public, max-age=2592000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+		}
 		_, _ = w.Write(content)
 	}
 }

@@ -29,6 +29,7 @@ type Repository interface {
 	Search(ctx context.Context, query string) ([]catalog.Summary, error)
 	PublishedMedia(ctx context.Context, sha string) (catalog.Media, error)
 	Download(ctx context.Context, sha string) (catalog.PackageDownload, error)
+	CountDownload(ctx context.Context, sha string) error
 	Rate(ctx context.Context, r catalog.Rating) error
 	Report(ctx context.Context, appID string, reviewed, reporter []byte, reason string) error
 	Reviews(ctx context.Context, appID, sort, cursor string) (catalog.ReviewPage, error)
