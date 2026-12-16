@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Ratings and reviews (docs apps/store.md ST8, NS03, NS19): the device key, the Rate sheet, the Reviews page and
+//! Ratings and reviews (docs apps/store.md ST8, NS03, NS20): the device key, the Rate sheet, the Reviews page and
 //! "Your review". A rating is signed here and sent through STOREGET's POST (storeget-ipc 1.1); it goes into
 //! `ratings.txt` once the server took it, because a stars-only rating never shows in the server's review list.
 
