@@ -52,6 +52,9 @@ type Workflow interface {
 	Developer(ctx context.Context, githubID int64) (db.Developer, error)
 	SetSuspended(ctx context.Context, adminID, githubID int64, suspended bool, note string) error
 	SetAdmin(ctx context.Context, ownerID, githubID int64, admin bool, note string) error
+	MachineRelease(ctx context.Context, body io.Reader, channel string, ts int64, sig []byte, now time.Time) (db.MachineResult, error)
+	DevReleases(ctx context.Context) ([]db.DevRelease, error)
+	Promote(ctx context.Context, ownerID int64, appID, abi string, code uint64) error
 }
 
 type keysPage struct {
@@ -158,6 +161,8 @@ func (s *Site) RegisterConsole(mux *http.ServeMux, login *auth.Auth) {
 	mux.Handle("POST /console/developers/{id}/suspend", login.Admin(http.HandlerFunc(s.suspend)))
 	mux.Handle("POST /console/developers/{id}/keys/{key}/revoke", login.Admin(http.HandlerFunc(s.adminRevokeKey)))
 	mux.Handle("POST /console/developers/{id}/admin", login.Owner(http.HandlerFunc(s.setAdmin)))
+	mux.Handle("GET /console/dev", login.Owner(http.HandlerFunc(s.devReleases)))
+	mux.Handle("POST /console/dev/promote", login.Owner(http.HandlerFunc(s.promote)))
 }
 
 // consolePage fills the page chrome; nav names the sidebar item to mark as current.

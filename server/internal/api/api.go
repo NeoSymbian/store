@@ -20,10 +20,10 @@ import (
 )
 
 type Repository interface {
-	Index(ctx context.Context, abi, device string) ([]catalog.Summary, error)
+	Index(ctx context.Context, t catalog.Target) ([]catalog.Summary, error)
 	Generation(ctx context.Context) (int64, error)
 	Ping(ctx context.Context) error
-	Detail(ctx context.Context, id string) (catalog.Detail, error)
+	Detail(ctx context.Context, id, channel string) (catalog.Detail, error)
 	Featured(ctx context.Context) (catalog.Featured, error)
 	Categories(ctx context.Context) ([]catalog.Category, error)
 	Search(ctx context.Context, query string) ([]catalog.Summary, error)
@@ -33,7 +33,7 @@ type Repository interface {
 	Rate(ctx context.Context, r catalog.Rating) error
 	Report(ctx context.Context, appID string, reviewed, reporter []byte, reason string) error
 	Reviews(ctx context.Context, appID, sort, cursor string) (catalog.ReviewPage, error)
-	Updates(ctx context.Context, abi, device string, installed []catalog.Installed) ([]catalog.Update, error)
+	Updates(ctx context.Context, t catalog.Target, installed []catalog.Installed) ([]catalog.Update, error)
 }
 
 type BlobStore interface {
@@ -84,7 +84,12 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	value, err := s.repo.Detail(r.Context(), id)
+	channel := r.URL.Query().Get("channel")
+	if channel != "" && channel != catalog.ChannelStable && channel != catalog.ChannelDev {
+		writeError(w, http.StatusBadRequest, "channel must be stable or dev")
+		return
+	}
+	value, err := s.repo.Detail(r.Context(), id, channel)
 	value.Screenshots = array(value.Screenshots)
 	value.Releases = array(value.Releases)
 	value.Capabilities = array(value.Capabilities)

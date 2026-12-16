@@ -6,8 +6,11 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/NeoSymbian/store/server/internal/npk"
 )
@@ -18,6 +21,19 @@ const NPKMIME = "application/vnd.neosymbian.npk"
 
 // DefaultABI is what today's phones run (NS15); SIS releases are always this ABI.
 const DefaultABI = "e32-aarch32"
+
+// Channels a release can be in (NS18). Dev phones see both, everyone else only stable.
+const (
+	ChannelStable = "stable"
+	ChannelDev    = "dev"
+)
+
+// Target is what a phone can run: its ABI, its device ("" = any), its channel and its neoui protocol
+// (nil = don't filter by protocol).
+type Target struct {
+	ABI, Device, Channel string
+	Protocol             []int32
+}
 
 // UserCapabilities are granted after the consent screen (NS07); every other capability needs store review.
 var UserCapabilities = []string{"NetworkServices", "LocalServices", "ReadUserData", "WriteUserData", "Location", "UserEnvironment"}
@@ -60,6 +76,10 @@ type PreparedRelease struct {
 	Key       string
 	SignerKey string
 	SIDs      []uint32
+	// .npk only: the neoui protocol the package needs ([requires] protocol, "" = any) and the channel it goes to
+	// (NS18: "" = stable).
+	Protocol string
+	Channel  string
 	// Set by review: the system capabilities the admin approved (NS07).
 	ApprovedSystemCaps []string
 }
@@ -87,7 +107,7 @@ func prepareNPK(r io.ReaderAt, size int64, digest string) (PreparedRelease, erro
 	return PreparedRelease{
 		Format: "npk", SHA256: digest, Size: size, UID: pkg.UID, Version: pkg.Version, Vendor: pkg.Vendor,
 		Metadata: metadata, Capabilities: pkg.Capabilities, ABI: pkg.ABI, Devices: pkg.Devices, Code: pkg.Code,
-		Key: pkg.Key, SignerKey: pkg.SignerKey, SIDs: sids,
+		Key: pkg.Key, SignerKey: pkg.SignerKey, SIDs: sids, Protocol: pkg.Protocol,
 	}, nil
 }
 
@@ -108,6 +128,9 @@ type Release struct {
 	Devices      []string `json:"devices"`
 	Download     string   `json:"download"`
 	Approval     Approval `json:"approval"`
+	// NS18: "stable" or "dev", and the neoui protocol the package needs ("" = any).
+	Channel  string `json:"channel"`
+	Protocol string `json:"protocol,omitempty"`
 }
 
 type Approval struct {
@@ -149,4 +172,18 @@ type PackageDownload struct {
 	Format  string
 	SHA256  string
 	Size    int64
+}
+
+// ParseProtocol reads a neoui protocol version, "MAJOR.MINOR" ("" = none).
+func ParseProtocol(text string) ([]int32, error) {
+	if text == "" {
+		return nil, nil
+	}
+	major, minor, ok := strings.Cut(text, ".")
+	a, err1 := strconv.ParseUint(major, 10, 16)
+	b, err2 := strconv.ParseUint(minor, 10, 16)
+	if !ok || err1 != nil || err2 != nil {
+		return nil, fmt.Errorf("protocol %q must be MAJOR.MINOR", text)
+	}
+	return []int32{int32(a), int32(b)}, nil
 }

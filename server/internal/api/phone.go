@@ -44,12 +44,19 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	writeResult(w, map[string]string{"status": "ok"}, nil)
 }
 
-// target reads ?abi= and ?device= (index) or the same fields of a body: abi defaults to today's ABI, device to any.
-func target(abi, device string) (string, string, bool) {
+// target reads ?abi=, ?device=, ?channel= and ?protocol= (index) or the same fields of a body: abi defaults to
+// today's ABI, device to any, channel to stable and protocol to no filter (NS18).
+func target(abi, device, channel, protocol string) (catalog.Target, bool) {
 	if abi == "" {
 		abi = catalog.DefaultABI
 	}
-	return abi, device, slices.Contains(npk.ABIs, abi) && (device == "" || devicePattern.MatchString(device))
+	if channel == "" {
+		channel = catalog.ChannelStable
+	}
+	p, err := catalog.ParseProtocol(protocol)
+	return catalog.Target{ABI: abi, Device: device, Channel: channel, Protocol: p},
+		err == nil && slices.Contains(npk.ABIs, abi) && (device == "" || devicePattern.MatchString(device)) &&
+			(channel == catalog.ChannelStable || channel == catalog.ChannelDev)
 }
 
 func (s *server) reviews(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +168,8 @@ func (s *server) report(w http.ResponseWriter, r *http.Request) {
 type updatesBody struct {
 	ABI       string              `json:"abi"`
 	Device    string              `json:"device"`
+	Channel   string              `json:"channel"`
+	Protocol  string              `json:"protocol"`
 	Installed []catalog.Installed `json:"installed"`
 }
 
@@ -169,12 +178,12 @@ func (s *server) updates(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, maxUpdatesBody, &body) {
 		return
 	}
-	abi, device, ok := target(body.ABI, body.Device)
+	t, ok := target(body.ABI, body.Device, body.Channel, body.Protocol)
 	if !ok || len(body.Installed) > maxInstalled {
-		writeError(w, http.StatusBadRequest, "abi must be a known ABI, device a code name, and installed at most 500 pairs")
+		writeError(w, http.StatusBadRequest, "abi must be a known ABI, device a code name, channel stable or dev, protocol MAJOR.MINOR, and installed at most 500 pairs")
 		return
 	}
-	updates, err := s.repo.Updates(r.Context(), abi, device, body.Installed)
+	updates, err := s.repo.Updates(r.Context(), t, body.Installed)
 	for i := range updates {
 		updates[i].Capabilities = array(updates[i].Capabilities)
 		updates[i].SystemCaps = array(updates[i].SystemCaps)

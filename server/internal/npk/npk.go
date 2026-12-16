@@ -34,7 +34,10 @@ const (
 	// The store assigns third-party UIDs from this block (store.md, "Third-party UIDs").
 	FirstUID uint32 = 0xE1000000
 	LastUID  uint32 = 0xE1FFFFFF
-	uid1EXE  uint32 = 0x1000007A
+	// NeoSymbian's own apps keep their ROM UIDs (NS18); only the developer holding this block may use them.
+	SystemFirstUID uint32 = 0xE0000000
+	SystemLastUID  uint32 = 0xE0FFFFFF
+	uid1EXE        uint32 = 0x1000007A
 )
 
 // ABIs a release may name (NS15).
@@ -48,6 +51,7 @@ var (
 	runOptions     = []string{"install", "remove", "wait"}
 	textOptions    = []string{"continue", "skip", "abort", "exit"}
 	devicePattern  = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
+	protocolText   = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}$`)
 	targetDrive    = regexp.MustCompile(`^(!|[A-Za-z]):\\`)
 	errNoSignature = errors.New("META/SIGNATURE is missing")
 )
@@ -128,6 +132,7 @@ type Package struct {
 	Install      string          `json:"install"`
 	Resident     bool            `json:"resident"`
 	Devices      []string        `json:"devices"`
+	Protocol     string          `json:"protocol,omitempty"`
 	Texts        map[string]Text `json:"texts"`
 	Exes         []Exe           `json:"exes"`
 	Files        []File          `json:"files"`
@@ -311,8 +316,10 @@ func checkManifest(m *Manifest) (Package, error) {
 		return Package{}, fmt.Errorf("unknown manifest format %d", m.Format)
 	case !keyPattern.MatchString(p.Key):
 		return Package{}, errors.New("[package] key must be 1-16 bytes of a-z, 0-9, '.', '_' or '-', starting with a letter")
-	case p.UID < FirstUID || p.UID > LastUID:
-		return Package{}, fmt.Errorf("[package] uid %#08x is outside the store's block %#08x-%#08x", p.UID, FirstUID, LastUID)
+	case !StoreUID(p.UID):
+		return Package{}, fmt.Errorf("[package] uid %#08x is outside the store's blocks %#08x-%#08x", p.UID, SystemFirstUID, LastUID)
+	case m.Requires.Protocol != "" && !protocolText.MatchString(m.Requires.Protocol):
+		return Package{}, errors.New("[requires] protocol must be MAJOR.MINOR")
 	case strings.TrimSpace(p.Vendor) == "" || len(p.Vendor) > 128:
 		return Package{}, errors.New("[package] vendor is required (at most 128 bytes)")
 	case p.Code == 0 || p.Code > 1<<53:
@@ -353,8 +360,13 @@ func checkManifest(m *Manifest) (Package, error) {
 	}
 	return Package{
 		Key: p.Key, UID: p.UID, Vendor: p.Vendor, Version: version, Code: p.Code, ABI: p.ABI, Install: install,
-		Resident: m.App.Resident, Devices: nonNil(m.Requires.Devices), Texts: m.Text,
+		Resident: m.App.Resident, Devices: nonNil(m.Requires.Devices), Protocol: m.Requires.Protocol, Texts: m.Text,
 	}, nil
+}
+
+// StoreUID reports whether uid is in a block the store hands out: third-party or NeoSymbian's own (NS18).
+func StoreUID(uid uint32) bool {
+	return uid >= FirstUID && uid <= LastUID || uid >= SystemFirstUID && uid <= SystemLastUID
 }
 
 func checkExes(m *Manifest, pkg *Package, bySrc map[string]int, heads map[string][]byte) error {
@@ -370,8 +382,8 @@ func checkExes(m *Manifest, pkg *Package, bySrc map[string]int, heads map[string
 			sid = *e.SID
 		}
 		for _, uid := range []uint32{e.UID3, sid} {
-			if uid < FirstUID || uid > LastUID {
-				return fmt.Errorf("[[exe]] %q: uid3/sid %#08x is outside the store's block", e.File, uid)
+			if !StoreUID(uid) {
+				return fmt.Errorf("[[exe]] %q: uid3/sid %#08x is outside the store's blocks", e.File, uid)
 			}
 		}
 		if seen[sid] {
