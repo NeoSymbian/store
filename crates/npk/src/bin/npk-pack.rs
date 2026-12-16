@@ -8,6 +8,10 @@
 //!
 //! KEYFILE holds the developer key's 32-byte seed as 64 hex digits. Writes DIR/<key>-<code>.npk and
 //! DIR/<key>.rom.toml (the stub that goes to `Z:\private\e0009002\rom\<uid>.toml`).
+//!
+//! npk-pack sign-upload FILE.npk --channel dev --seed KEYFILE [--time UNIX]
+//!
+//! prints the `X-Neo-Upload` header value for `POST /v1/dev/releases` (build's `neo publish`, ST16).
 
 use npk::{ABI_E32, Exe, Package, Requires};
 use std::path::PathBuf;
@@ -34,8 +38,44 @@ fn seed(path: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
+fn sign_upload(mut args: impl Iterator<Item = String>) -> Result<(), String> {
+    let file = args
+        .next()
+        .ok_or("sign-upload FILE.npk --channel dev --seed KEYFILE [--time UNIX]")?;
+    let (mut channel, mut key_file, mut time) = (None, None, None);
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or_else(|| format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--channel" => channel = Some(value),
+            "--seed" => key_file = Some(value),
+            "--time" => time = Some(value.parse().map_err(|_| format!("bad --time {value}"))?),
+            _ => return Err(format!("unknown flag {flag}")),
+        }
+    }
+    let (Some(channel), Some(key_file)) = (channel, key_file) else {
+        return Err("--channel and --seed are required".into());
+    };
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    };
+    let npk = std::fs::read(&file).map_err(|e| format!("{file}: {e}"))?;
+    let unix = time.unwrap_or_else(now);
+    println!(
+        "{}",
+        npk::upload_header(&seed(&key_file)?, &npk, &channel, unix)
+    );
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("sign-upload") {
+        args.next();
+        return sign_upload(args);
+    }
     let mut pkg = Package {
         key: String::new(),
         uid: 0,

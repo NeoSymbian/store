@@ -109,6 +109,19 @@ pub fn sign(seed: &[u8; 32], msg: &[u8]) -> [u8; 96] {
     out
 }
 
+/// The domain of a build's signed upload (store server `db.UploadMessage`, ST14).
+pub const UPLOAD_DOMAIN: &[u8] = b"neostore-upload-v1\0";
+
+/// The `X-Neo-Upload` header of `POST /v1/dev/releases`: `<unix seconds>.<hex Ed25519 signature>` over the domain,
+/// sha256 of the `.npk`, the channel and the time (big-endian u64), by the key that signed the package.
+pub fn upload_header(seed: &[u8; 32], npk: &[u8], channel: &str, unix: u64) -> String {
+    let mut msg = UPLOAD_DOMAIN.to_vec();
+    msg.extend_from_slice(&sha256(npk));
+    msg.extend_from_slice(channel.as_bytes());
+    msg.extend_from_slice(&unix.to_be_bytes());
+    format!("{unix}.{}", hex(&sign(seed, &msg)[32..]))
+}
+
 /// Checks a `META/SIGNATURE` against `msg`.
 pub fn verify(signature: &[u8], msg: &[u8]) -> bool {
     let (Some(pk), Some(sig)) = (signature.get(..32), signature.get(32..)) else {

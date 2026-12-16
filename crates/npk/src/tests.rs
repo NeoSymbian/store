@@ -184,3 +184,25 @@ mod packed {
         ));
     }
 }
+
+#[test]
+fn upload_header_matches_the_server() {
+    // the same vector as the store server's db TestUploadMessageVector: seed 0x11 x 32, npk b"npk", dev, 1700000000
+    let header = upload_header(&[0x11; 32], b"npk", "dev", 1_700_000_000);
+    // Ed25519 is deterministic: the Go test checks this very header
+    assert_eq!(
+        header,
+        "1700000000.fe5070c576d0b06fe83a3d99d1eb76faa09db64aaaf9524df8fb708d648ecb54e21f682b7260c9ab9da97bea448fb77d42bdf8f8550e4b970e2db21c76cb6d04"
+    );
+    let (unix, sig) = header.split_once('.').unwrap();
+    assert_eq!(unix, "1700000000");
+    assert_eq!(sig.len(), 128);
+    let mut msg = UPLOAD_DOMAIN.to_vec();
+    msg.extend_from_slice(&sha256(b"npk"));
+    msg.extend_from_slice(b"dev");
+    msg.extend_from_slice(&1_700_000_000u64.to_be_bytes());
+    let pk = &sign(&[0x11; 32], b"")[..32];
+    let mut both = pk.to_vec();
+    both.extend((0..64).map(|i| u8::from_str_radix(&sig[i * 2..i * 2 + 2], 16).unwrap()));
+    assert!(verify(&both, &msg));
+}
