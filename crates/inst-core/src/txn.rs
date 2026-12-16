@@ -642,7 +642,11 @@ mod tests {
                 again.fail_at = None;
                 recover(&mut again, b"CE").unwrap();
                 let v = visible(&again);
-                assert!(v == after || (v == before && !ok), "cut {n}/{m}: {:?}", v.keys());
+                assert!(
+                    v == after || (v == before && !ok),
+                    "cut {n}/{m}: {:?}",
+                    v.keys()
+                );
                 if v == before {
                     old += 1
                 } else {
