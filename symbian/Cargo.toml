@@ -12,6 +12,8 @@ sis = { path = "../crates/sis" }
 inst-core = { path = "../crates/inst-core" }
 inst-ipc = { path = "../crates/inst-ipc" }
 inst-client = { path = "client" }
+# the UI server's protocol, at neoui main (NEOINST is a shell service, 1.19)
+neoui-proto = { git = "https://github.com/NeoSymbian/neoui", rev = "0521225875ccc50135bd902f1643b9d33a5b8f2e" }
 
 [profile.release]
 panic = "abort"

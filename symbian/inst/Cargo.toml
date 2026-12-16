@@ -16,3 +16,4 @@ e32.workspace = true
 sis.workspace = true
 inst-core.workspace = true
 inst-ipc.workspace = true
+neoui-proto.workspace = true
