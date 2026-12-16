@@ -12,11 +12,11 @@ import (
 )
 
 const summaryColumns = `s.id, s.name, s.summary, s.kind, s.platform, s.category, s.icon,
-	s.package_uid, s.version, s.code, s.size, s.sha256, s.app_key, s.abi, s.format, s.rating, s.rating_count, s.channel`
+	s.package_uid, s.version, s.code, s.size, s.sha256, s.app_key, s.abi, s.format, s.rating, s.rating_count, s.channel, s.grade`
 
 func summaryFields(s *catalog.Summary) []any {
 	return []any{&s.ID, &s.Name, &s.Summary, &s.Kind, &s.Platform, &s.Category, &s.Icon,
-		&s.UID, &s.Version, &s.Code, &s.Size, &s.SHA256, &s.Key, &s.ABI, &s.Format, &s.Rating, &s.RatingCount, &s.Channel}
+		&s.UID, &s.Version, &s.Code, &s.Size, &s.SHA256, &s.Key, &s.ABI, &s.Format, &s.Rating, &s.RatingCount, &s.Channel, &s.Grade}
 }
 
 func scanSummary(row pgx.CollectableRow) (catalog.Summary, error) {

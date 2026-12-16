@@ -102,6 +102,8 @@ type Summary struct {
 	RatingCount int64   `json:"rating_count"`
 	// NS18: the channel of the release above ("dev" only in a Dev phone's index).
 	Channel *string `json:"channel"`
+	// NS24: the grade of a classic release above (nil = not graded).
+	Grade *string `json:"grade"`
 }
 
 type Detail struct {
@@ -201,3 +203,11 @@ func ReportMessage(appID, reviewedKey string, ts int64, reason string) []byte {
 
 // ErrBadCursor refuses a reviews cursor or sort the server did not make.
 var ErrBadCursor = errors.New("invalid reviews cursor or sort")
+
+// AppReportDomain prefixes what a device signs to report an app (NS23).
+const AppReportDomain = "neostore-app-report-v1\x00"
+
+// AppReportMessage is what a device signs to report an app: AppReportDomain, app id, kind, email, ts, text.
+func AppReportMessage(appID, kind, email string, ts int64, text string) []byte {
+	return fmt.Appendf([]byte(AppReportDomain), "%s\x00%s\x00%s\x00%d\x00%s", appID, kind, email, ts, text)
+}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/NeoSymbian/store/server/internal/catalog"
 	"github.com/NeoSymbian/store/server/internal/npk"
+	"github.com/NeoSymbian/store/server/internal/reports"
 )
 
 //go:embed templates/*.html static/*
@@ -65,6 +66,7 @@ var views = template.Must(template.New("store").Funcs(template.FuncMap{
 	"rating":       func(r *float64) string { return strconv.FormatFloat(*r, 'f', 1, 64) },
 	"initial":      initial,
 	"upper":        strings.ToUpper,
+	"gradeName":    gradeName,
 	"short": func(sha string) string {
 		if len(sha) < 8 {
 			return sha
@@ -128,6 +130,10 @@ type Site struct {
 	catalogue Catalogue
 	workflow  Workflow
 	ownerID   int64
+	classic   Classic
+	// NS23 app reports; nil = off.
+	desk       *reports.Desk
+	reportList ReportList
 }
 
 func New(catalogue Catalogue, workflow Workflow) *Site {
@@ -185,4 +191,19 @@ func formatSize(size int64) string {
 		return strconv.FormatFloat(float64(size)/mib, 'f', 1, 64) + " MiB"
 	}
 	return strconv.FormatInt((size+1023)/1024, 10) + " KiB"
+}
+
+// gradeName is how a classic release's grade (NS24) reads on its page.
+func gradeName(grade string) string {
+	switch grade {
+	case "A":
+		return "Works well"
+	case "B":
+		return "Works with issues"
+	case "C":
+		return "Starts, unusable"
+	case "D":
+		return "Fails at start"
+	}
+	return "Not tested yet"
 }

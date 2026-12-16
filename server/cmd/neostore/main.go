@@ -25,7 +25,8 @@ import (
 
 const usage = "usage: neostore {serve | migrate | admin keygen --out PATH | admin import --file PATH | " +
 	"admin bind-app --app SLUG --github-id ID | admin dev-key add --github-id ID --pubkey KEY --label TEXT | " +
-	"admin dev-key revoke --pubkey KEY | admin uid-range --github-id ID [--another] | admin system-uids --github-id ID}"
+	"admin dev-key revoke --pubkey KEY | admin uid-range --github-id ID [--another] | admin system-uids --github-id ID | " +
+	"admin compat --file GRADES.json [--apply | --propose] [--source TEXT]}"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -67,6 +68,8 @@ func run(ctx context.Context, args []string) error {
 		return devKey(ctx, args[2], args[3:])
 	case len(args) >= 2 && args[0] == "admin" && args[1] == "uid-range":
 		return uidRange(ctx, args[2:])
+	case len(args) >= 2 && args[0] == "admin" && args[1] == "compat":
+		return compat(ctx, args[2:], os.Stdout)
 	case len(args) >= 2 && args[0] == "admin" && args[1] == "system-uids":
 		return systemUIDs(ctx, args[2:])
 	default:

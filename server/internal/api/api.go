@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NeoSymbian/store/server/internal/catalog"
+	"github.com/NeoSymbian/store/server/internal/reports"
 )
 
 type Repository interface {
@@ -56,6 +57,8 @@ type Options struct {
 	// TrustCFConnectingIP takes the client address from Cloudflare's CF-Connecting-IP header. Set it only when every
 	// request arrives through the Cloudflare tunnel (production), never on a directly reachable port.
 	TrustCFConnectingIP bool
+	// Reports takes app reports from phones (NS23); nil turns POST /v1/apps/{id}/reports off.
+	Reports *reports.Desk
 }
 
 // New creates the public phone API handler.
@@ -66,6 +69,9 @@ func New(repo Repository, blobs BlobStore, signingKey ed25519.PrivateKey, opts O
 	mux.HandleFunc("GET /v1/apps/{id}/reviews", s.reviews)
 	mux.HandleFunc("POST /v1/apps/{id}/rating", s.rate)
 	mux.HandleFunc("POST /v1/apps/{id}/reviews/{key}/report", s.report)
+	if opts.Reports != nil {
+		mux.HandleFunc("POST /v1/apps/{id}/reports", s.reportApp)
+	}
 	mux.HandleFunc("POST /v1/updates", s.updates)
 	mux.HandleFunc("GET /v1/index", s.index)
 	mux.HandleFunc("GET /v1/apps/{id}", s.detail)

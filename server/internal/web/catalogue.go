@@ -33,6 +33,8 @@ type cataloguePage struct {
 type detailPage struct {
 	App  catalog.Detail
 	Text catalog.Text
+	// Reports: the app page links to its report form (NS23).
+	Reports bool
 }
 
 func (s *Site) RegisterPublic(mux *http.ServeMux) {
@@ -43,6 +45,7 @@ func (s *Site) RegisterPublic(mux *http.ServeMux) {
 	mux.HandleFunc("GET /store-assets/favicon.svg", asset("favicon.svg", "image/svg+xml"))
 	mux.HandleFunc("GET /store-assets/inter.ttf", asset("inter.ttf", "font/ttf"))
 	mux.HandleFunc("GET /store-assets/inter.ttf.license", asset("inter.ttf.license", "text/plain; charset=utf-8"))
+	s.registerReportPages(mux)
 }
 
 func (s *Site) browse(w http.ResponseWriter, r *http.Request) {
@@ -140,7 +143,7 @@ func (s *Site) appDetail(w http.ResponseWriter, r *http.Request) {
 		s.publicError(w, http.StatusServiceUnavailable, "The Store is temporarily unavailable.")
 	default:
 		render(w, http.StatusOK, "detail", page{Title: detail.Name, Console: s.workflow != nil,
-			Data: detailPage{App: detail, Text: primaryText(detail.Texts)}})
+			Data: detailPage{App: detail, Text: primaryText(detail.Texts), Reports: s.desk != nil}})
 	}
 }
 

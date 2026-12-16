@@ -100,7 +100,8 @@ func importApp(ctx context.Context, tx pgx.Tx, app catalog.Listing, media map[st
 		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), $10)
 		ON CONFLICT (id) DO UPDATE SET developer_id = EXCLUDED.developer_id, platform = EXCLUDED.platform,
 		kind = EXCLUDED.kind, category_id = EXCLUDED.category_id, licence = EXCLUDED.licence,
-		source_url = EXCLUDED.source_url, icon = EXCLUDED.icon, banner = EXCLUDED.banner, status = EXCLUDED.status
+		source_url = EXCLUDED.source_url, icon = EXCLUDED.icon, banner = EXCLUDED.banner,
+		status = CASE WHEN apps.hidden THEN apps.status ELSE EXCLUDED.status END -- a hidden listing stays hidden (NS23)
 		WHERE (apps.package_uid IS NULL AND NOT $11)
 		   OR (apps.developer_id = EXCLUDED.developer_id AND apps.platform = EXCLUDED.platform)`,
 		app.ID, app.DeveloperID, app.Platform, app.Kind, app.Category, app.Licence, app.SourceURL,

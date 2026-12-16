@@ -61,7 +61,7 @@
     <div class="stack">
       <h1>{{.Name}}</h1>
       {{if .Summary.Summary}}<p>{{.Summary.Summary}}</p>{{end}}
-      <p class="muted">By {{.Developer.Name}}{{if eq .Platform "s60"}} · Classic S60{{end}}</p>
+      <p class="muted">By {{.Developer.Name}}{{if eq .Platform "s60"}} · Classic S60{{end}}{{with .Grade}} · <span class="grade grade-{{.}}">{{gradeName .}}</span>{{end}}</p>
     </div>
     {{if .Releases}}{{with index .Releases 0}}
       <a class="button" href="{{.Download}}">Download {{.Version}}</a>
@@ -94,6 +94,7 @@
         <div><h3>{{.Version}}</h3><p class="muted">{{.Format}} · {{size .Size}}</p></div>
         <a href="{{.Download}}">Download {{.Version}}</a>
       </div>
+      {{with .Compat}}{{if .Issues}}<details><summary>Known issues on NeoSymbian</summary><ul>{{range .Issues}}<li>{{.}}</li>{{end}}</ul></details>{{end}}{{end}}
       {{if .Notes}}<details><summary>Release notes and notices</summary><p class="prose">{{.Notes}}</p></details>{{end}}
       <details><summary>Package SHA-256</summary><code class="digest">{{.SHA256}}</code></details>
     </article>
@@ -101,5 +102,6 @@
     <p class="muted">This listing has no downloadable release.</p>
     {{end}}
   </section>
+  {{if .Data.Reports}}<p class="muted"><a href="/apps/{{.Data.App.ID}}/report">Report this app</a> · <a href="/apps/{{.Data.App.ID}}/report?kind=rights">Request removal (rights holders)</a></p>{{end}}
 {{template "foot" .}}
 {{end}}

@@ -178,6 +178,7 @@ func stageRelease(ctx context.Context, root *os.Root, storage ImageStore, input 
 	}
 	prepared.Input = input
 	prepared.Proof = proof
+	prepared.Channel = input.Channel
 	return prepared, nil
 }
 
@@ -429,6 +430,17 @@ func validateRelease(input ReleaseInput) error {
 	}
 	if !validLocalPath(input.LicenceProof) {
 		return errors.New("release licence_proof must be a relative path")
+	}
+	if input.Channel != "" && input.Channel != ChannelStable && input.Channel != ChannelDev {
+		return errors.New("release channel must be stable or dev")
+	}
+	if input.Compat != nil {
+		if err := input.Compat.Validate(); err != nil {
+			return err
+		}
+		if input.Channel != ChannelDev && !StableGrade(input.Compat.Grade) {
+			return errors.New("a release graded below B goes to the dev channel (NS24)")
+		}
 	}
 	for _, field := range []struct{ name, value string }{
 		{"source", input.Source}, {"licence", input.Licence}, {"approved_by", input.ApprovedBy},

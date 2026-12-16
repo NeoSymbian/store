@@ -57,6 +57,9 @@ type ReleaseInput struct {
 	LicenceProof string `json:"licence_proof"`
 	ApprovedBy   string `json:"approved_by"`
 	Notes        string `json:"notes"`
+	// ST20: the channel an imported release goes to ("" = stable) and a classic release's grade (NS24).
+	Channel string  `json:"channel,omitempty"`
+	Compat  *Compat `json:"compat,omitempty"`
 }
 
 type PreparedRelease struct {
@@ -163,6 +166,8 @@ type Release struct {
 	// NS18: "stable" or "dev", and the neoui protocol the package needs ("" = any).
 	Channel  string `json:"channel"`
 	Protocol string `json:"protocol,omitempty"`
+	// NS24: a classic release's grade from its Pixel run.
+	Compat *Compat `json:"compat,omitempty"`
 }
 
 type Approval struct {
