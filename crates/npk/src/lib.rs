@@ -263,6 +263,14 @@ impl Package {
                 "code, vendor, name and at least one EXE are required",
             ));
         }
+        if self.vendor.len() > 128 || self.name.len() > 128 || self.caption.len() > 48 {
+            return Err(Error::Invalid(
+                "vendor and name at most 128 bytes, caption at most 48",
+            ));
+        }
+        if !["", "Apps", "Games"].contains(&self.group.as_str()) {
+            return Err(Error::Invalid("group must be Apps or Games"));
+        }
         if let Some(p) = &self.protocol {
             let ok = p.split_once('.').is_some_and(|(a, b)| {
                 !a.is_empty()
