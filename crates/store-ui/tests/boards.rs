@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // NeoStore v1, one snapshot per phone board (store-*, ST7) with the boards' sample data (made-up apps). Gestures
 // (679 dp) unless the board is a Buttons one (store-b-*, 639 dp). One test: Slint's platform is per process.
-// Not here: rate/reviews/review-mine (ST8) and the shade (the shell draws it). The dialogs of install-error and
+// Ratings (ST8): rate, reviews, review-mine. Not here: the shade (the shell draws it). The dialogs of install-error and
 // uninstall and the installed toast are the shell's (QUERY, NOTE): those shots show the page under them.
 mod common;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer};
@@ -651,5 +651,63 @@ fn boards() {
     // Settings
     s.set_tab(0);
     s.set_page(7);
+    s.set_device_key("9C41…E07B".into());
     shot_.shoot("store-settings");
+
+    // ratings (ST8): the Rate sheet over the installed page, the reviews, then with this phone's own
+    let now = 1_797_430_800;
+    set_app(ui, &c, &frozen_detail(&c), "Games", None);
+    s.set_action(3);
+    s.set_can_rate(true);
+    s.set_rate_stars(4);
+    s.set_rate_text("Runs great with the Gamepad pad. Sound works now.".into());
+    s.set_rate_open(true);
+    shot_.shoot("store-rate");
+    s.set_rate_open(false);
+    shot_.tick();
+    let review = |device: &str, stars: u8, version: &str, days: i64, text: &str| {
+        view::review_item(
+            &store_core::rating::Review {
+                device: device.into(),
+                stars,
+                version: version.into(),
+                updated: now - days * 86_400,
+                text: text.into(),
+                ..Default::default()
+            },
+            now,
+        )
+    };
+    s.set_reviews(model(vec![
+        review(
+            "A7E0",
+            5,
+            "1.2.0",
+            2,
+            "Exactly how I remember it on my N95. The Gamepad pad makes it playable.",
+        ),
+        review(
+            "51C8",
+            4,
+            "1.2.0",
+            7,
+            "Runs smoothly, but there is no sound on my Pixel yet.",
+        ),
+        review("3F2A", 5, "1.1.0", 21, "Kids love it."),
+    ]));
+    s.set_review_sort(0);
+    s.set_page(9);
+    s.set_can_rate(false);
+    shot_.shoot("store-reviews");
+    let mine = store_core::rating::Rating {
+        app: "frozen-bubble".into(),
+        stars: 4,
+        version: "1.2.0".into(),
+        ts: now - 3600,
+        text: "Runs great with the Gamepad pad. Sound works now.".into(),
+    };
+    s.set_mine(view::mine_item(&mine, "9C41", now));
+    s.set_mine_editable(true);
+    s.set_rated(true);
+    shot_.shoot("store-review-mine");
 }

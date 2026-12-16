@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NEOSTORE's model (docs apps/store.md ST7, NS17), no_std + alloc and tested on the host: the API's JSON
 //! ([`model`]), the offline index cache ([`cache`]), search, filters and Updates ([`catalog`]), the install flow
-//! that every install goes through, from the store or from Files ([`flow`]), and the app's settings ([`settings`]).
+//! that every install goes through, from the store or from Files ([`flow`]), the app's settings ([`settings`]), and
+//! ratings with the device key (ST8, [`rating`]).
 #![no_std]
 extern crate alloc;
 
@@ -13,6 +14,7 @@ pub mod catalog;
 pub mod flow;
 pub mod json;
 pub mod model;
+pub mod rating;
 pub mod settings;
 pub mod text;
 

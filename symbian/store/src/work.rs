@@ -35,6 +35,8 @@ pub enum Tag {
     Icon(String),
     /// An app's screenshot: the app id and its place.
     Shot(String, usize),
+    /// A page of an app's reviews (ST8), by its path.
+    Reviews(String),
 }
 
 pub enum Job {
@@ -54,12 +56,19 @@ pub enum Job {
     },
     Uninstall(u32),
     List,
+    /// A signed rating's JSON to `ORIGIN + path` (storeget-ipc 1.1 POST).
+    Post {
+        path: String,
+        body: String,
+    },
 }
 
 pub struct Got {
     pub body: Vec<u8>,
     /// The `x-neo-sig` header ("" when absent).
     pub sig: String,
+    /// The server's `Date` ("" when absent): the clock ratings are signed with.
+    pub date: String,
 }
 
 pub enum Done {
@@ -73,6 +82,7 @@ pub enum Done {
     /// An INSTALL's or UNINSTALL's WATCH: `phase << 8 | percent`, or the job's error. An error or phase DONE ends it.
     Watched(Result<i32, i32>),
     Listed(Result<String, i32>),
+    Posted(Result<(), i32>),
 }
 
 #[derive(Default)]
@@ -204,6 +214,11 @@ impl Worker {
                 s.check(&r);
                 self.push(Done::Listed(r));
             }
+            Job::Post { path, body } => {
+                let r = s.get().and_then(|g| g.post(&path, &body));
+                s.check(&r);
+                self.push(Done::Posted(r));
+            }
         }
     }
 
@@ -258,6 +273,7 @@ fn failed(job: Job, e: i32) -> Done {
         Job::Verify(_) => Done::Verified(Err(e)),
         Job::Install { .. } | Job::Uninstall(_) => Done::Watched(Err(e)),
         Job::List => Done::Listed(Err(e)),
+        Job::Post { .. } => Done::Posted(Err(e)),
     }
 }
 
@@ -291,7 +307,7 @@ impl Sessions {
     }
 }
 
-/// storeget-ipc 1.0's client (only NEOSTORE may use STOREGET, so it lives here).
+/// storeget-ipc 1.1's client (only NEOSTORE may use STOREGET, so it lives here).
 pub struct Get(Session);
 
 impl Get {
@@ -341,7 +357,8 @@ impl Get {
                 Ok(n) => {
                     body.truncate(n);
                     let sig = header(head, "x-neo-sig").unwrap_or("").into();
-                    return Ok(Got { body, sig });
+                    let date = header(head, "date").unwrap_or("").into();
+                    return Ok(Got { body, sig, date });
                 }
                 Err(KERR_OVERFLOW) if size < BODY_MAX => {
                     let need = header(head, "need").and_then(|n| n.parse::<usize>().ok());
@@ -350,6 +367,15 @@ impl Get {
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    /// POST `body` (JSON) to `ORIGIN + path`: 0 for a 2xx reply, else the HTTP status as `http_error`.
+    pub fn post(&self, path: &str, body: &str) -> Result<(), i32> {
+        let url = alloc::format!("{ORIGIN}{path}");
+        let (u, b) = (TPtrC8::new(url.as_bytes()), TPtrC8::new(body.as_bytes()));
+        let mut args = TIpcArgs::new();
+        args.desc8(0, &u).desc8(1, &b);
+        self.0.send_receive(op::POST, &args).map(drop)
     }
 
     /// Start downloading `/dl/{sha256}`: the job id.

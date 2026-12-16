@@ -11,3 +11,5 @@ publish = false
 # the index's X-Neo-Sig check (approval::verify_index) and the capability names (NS07)
 inst-core = { path = "../inst-core" }
 inst-ipc = { path = "../inst-ipc" }
+# the device key that signs ratings (ST8, NS03); the same crate inst-core verifies with
+ed25519-compact = { version = "2.6", default-features = false }

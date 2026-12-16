@@ -15,6 +15,7 @@
 
 extern crate alloc;
 
+mod rate;
 mod work;
 
 use alloc::collections::{BTreeMap, VecDeque};
@@ -77,6 +78,7 @@ mod page {
     pub const LIBRARY: i32 = 6;
     pub const SETTINGS: i32 = 7;
     pub const SIDELOAD: i32 = 8;
+    pub const REVIEWS: i32 = 9;
 }
 
 /// Store.action: the app page's buttons.
@@ -125,6 +127,12 @@ enum Act {
     Library,
     SettingsChanged,
     PickDrive,
+    SeeReviews,
+    ReviewSort,
+    MoreReviews,
+    Rate(i32),
+    PostRating,
+    ResetKey,
 }
 
 /// How an installed app is opened.
@@ -144,6 +152,7 @@ enum Asked {
     Uninstall(u32, String),
     Failed,
     About,
+    ResetKey,
 }
 
 /// The install that ended in an error, for Retry: a store id, or a file's path.
@@ -199,6 +208,7 @@ struct State {
     asked: Asked,
     kb: (bool, i32, i32),
     shown: Page,
+    ratings: rate::Ratings,
 }
 
 fn run() -> Result<(), i32> {
@@ -257,7 +267,10 @@ fn run() -> Result<(), i32> {
         asked: Asked::Nothing,
         kb: (false, 0, 0),
         shown: Page::default(),
+        ratings: rate::Ratings::default(),
     };
+    st.ratings = rate::Ratings::load(&st.fs);
+    rate::fill(&ui, &st);
     let s = ui.global::<Store>();
     s.set_auto_update(st.settings.auto_update);
     s.set_mobile_data(st.settings.mobile_data);
@@ -408,6 +421,12 @@ fn wire(ui: &StoreApp, acts: &Rc<RefCell<VecDeque<Act>>>) {
     on!(on_library, Act::Library);
     on!(on_settings_changed, Act::SettingsChanged);
     on!(on_pick_drive, Act::PickDrive);
+    on!(on_see_reviews, Act::SeeReviews);
+    on!(on_review_sort_picked, |_i: i32| Act::ReviewSort);
+    on!(on_more_reviews, Act::MoreReviews);
+    on!(on_rate, |n: i32| Act::Rate(n));
+    on!(on_post_rating, Act::PostRating);
+    on!(on_reset_key, Act::ResetKey);
 }
 
 fn act_all(app: &App, ui: &StoreApp, st: &mut State, acts: &Rc<RefCell<VecDeque<Act>>>) {
@@ -671,6 +690,12 @@ fn act(app: &App, ui: &StoreApp, st: &mut State, a: Act) {
             s.set_drive_text(drive_text(st.settings.drive).into());
             save(st);
         }
+        Act::SeeReviews => rate::open(ui, st),
+        Act::ReviewSort => rate::fetch(ui, st, false),
+        Act::MoreReviews => rate::fetch(ui, st, true),
+        Act::Rate(n) => rate::sheet(ui, st, n),
+        Act::PostRating => rate::post(app, ui, st),
+        Act::ResetKey => rate::ask_reset(app, st),
     }
 }
 
@@ -709,6 +734,7 @@ fn answer(app: &App, ui: &StoreApp, st: &mut State, i: u16) {
             ui.global::<Store>().set_action(action::INSTALLING);
         }
         Asked::Failed if i == 0 => retry(app, ui, st),
+        Asked::ResetKey if i == 0 => rate::reset(app, ui, st),
         _ => {}
     }
 }
@@ -812,6 +838,7 @@ fn poll(app: &App, ui: &StoreApp, st: &mut State) {
                 }
                 Err(e) => dprintln!("store: LIST failed {}", e),
             },
+            Done::Posted(r) => rate::posted(app, ui, st, r),
         }
     }
     if lists {
@@ -820,7 +847,7 @@ fn poll(app: &App, ui: &StoreApp, st: &mut State) {
             open_app(ui, st, &id);
         }
     }
-    if s.get_page() >= page::APP && s.get_page() <= page::ABOUT {
+    if (page::APP..=page::ABOUT).contains(&s.get_page()) || s.get_page() == page::REVIEWS {
         fill_action(ui, st);
     }
 }
@@ -828,7 +855,11 @@ fn poll(app: &App, ui: &StoreApp, st: &mut State) {
 /// A GET's answer; true when the lists need building again.
 fn got(app: &App, ui: &StoreApp, st: &mut State, tag: Tag, r: Result<Got, i32>) -> bool {
     let s = ui.global::<Store>();
+    if let Ok(g) = &r {
+        rate::clock(st, g);
+    }
     match (tag, r) {
+        (Tag::Reviews(path), r) => rate::got(ui, st, path, r),
         (Tag::Index, Ok(g)) => match cache::accept(&g.body, &g.sig) {
             Some((apps, sig)) => {
                 let _ = write(&st.fs, cache::INDEX, &g.body);
@@ -1289,6 +1320,7 @@ fn fill_action(ui: &StoreApp, st: &State) {
     s.set_action(act);
     s.set_progress(progress);
     s.set_can_open(target(Some(a)).is_some());
+    rate::fill(ui, st);
 }
 
 /// How an app is opened, if it can be.
