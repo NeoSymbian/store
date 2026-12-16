@@ -2186,6 +2186,7 @@ version = "0.1.0"
 dependencies = [
  "ed25519-compact",
  "inst-ipc",
+ "npk",
  "sha1 0.11.0",
  "sha2",
 ]
@@ -2795,6 +2796,15 @@ checksum = "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
 dependencies = [
  "memchr",
  "minimal-lexical",
+]
+
+[[package]]
+name = "npk"
+version = "0.1.0"
+dependencies = [
+ "ed25519-compact",
+ "miniz_oxide 0.9.1",
+ "sha2",
 ]
 
 [[package]]

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "npk"
+description = "NeoSymbian packages (.npk): the manifest, the signed message, packing and the ROM stub (NeoStore ST3, ST12)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+# Packing writes zips and is host-only (npk-pack); the rest is no_std + alloc for NEOINST.
+pack = ["dep:zip"]
+
+[dependencies]
+sha2 = { version = "0.11", default-features = false }
+ed25519-compact = { version = "2.6", default-features = false }
+# inflate for the phone-side reader (read.rs, NEOINST): no_std
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+zip = { version = "9.9", default-features = false, features = ["deflate"], optional = true }
+
+[[bin]]
+name = "npk-pack"
+required-features = ["pack"]

@@ -81,6 +81,13 @@ impl Client {
         self.0.send_receive(op::UNINSTALL, &args)
     }
 
+    /// Starts removing system app `uid`'s update (NS18): the ROM copy runs again; returns the job.
+    pub fn remove_update(&self, uid: u32) -> Result<i32, i32> {
+        let mut args = TIpcArgs::new();
+        args.int(0, uid as i32);
+        self.0.send_receive(op::REMOVE_UPDATE, &args)
+    }
+
     /// The installed packages, one line each.
     pub fn list(&self) -> Result<String, i32> {
         self.text(op::LIST, None)

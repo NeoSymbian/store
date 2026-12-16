@@ -137,6 +137,44 @@ pub fn uninstall(fs: &mut dyn Fs, uid: u32, progress: &mut dyn FnMut(u8, u8)) ->
     Ok(rec)
 }
 
+/// "Remove updates" (NS18): deletes a system app's update from C:, so the ROM copy runs again. Its data stays: the
+/// app's FileNull files and `\private` folder belong to the ROM copy as much as to the update.
+pub fn remove_update(
+    fs: &mut dyn Fs,
+    uid: u32,
+    progress: &mut dyn FnMut(u8, u8),
+) -> Result<Record> {
+    if fs.exists(JOURNAL) {
+        return Err(Error::Busy);
+    }
+    if crate::rom::rom_stub(fs, uid)?.is_none() {
+        return Err(Error::Refused); // not a system app: that is an uninstall
+    }
+    let rec = read_record(fs, uid)?;
+    let moves = rec
+        .files
+        .iter()
+        .map(|(p, _)| p.clone())
+        .chain([Record::path(uid)])
+        .map(|p| (p, None))
+        .collect();
+    commit(fs, uid, moves, progress)?;
+    Ok(rec)
+}
+
+/// At boot, after [`recover`] and before SYSSTART starts the apps (NS18): drops every system app update that is not
+/// newer than its ROM copy (the phone was flashed with a newer image), keeping its data. Returns their UIDs.
+pub fn reconcile(fs: &mut dyn Fs) -> Result<Vec<u32>> {
+    let mut dropped = Vec::new();
+    for rec in crate::record::list(fs)? {
+        if crate::rom::rom_stub(fs, rec.uid)?.is_some_and(|s| rec.code <= s.code) {
+            remove_update(fs, rec.uid, &mut |_, _| {})?;
+            dropped.push(rec.uid);
+        }
+    }
+    Ok(dropped)
+}
+
 /// Finishes or undoes an interrupted job, then sweeps the stage and backup folders of `drives` (every drive NEOINST
 /// installs to). Run it before any other job.
 pub fn recover(fs: &mut dyn Fs, drives: &[u8]) -> Result<Recovery> {
@@ -214,6 +252,7 @@ fn stage(
         runs: plan.uninstall_runs.clone(),
         nulls: plan.nulls.clone(),
         approval: plan.approval.clone(),
+        code: plan.code,
     };
     if let Some(o) = &plan.old {
         let lower = |v: &[String]| {

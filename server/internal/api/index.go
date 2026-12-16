@@ -12,10 +12,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/NeoSymbian/store/server/internal/catalog"
 )
 
 // signedIndex is one rendered index: the exact body, its signature, its ETag and the gzip encoding.
@@ -35,20 +38,20 @@ type indexCache struct {
 
 const maxIndexVariants = 64
 
-func (s *server) signedIndex(ctx context.Context, abi, device string) (*signedIndex, error) {
+func (s *server) signedIndex(ctx context.Context, t catalog.Target) (*signedIndex, error) {
 	// Read the generation first: the body read after it is at least that new.
 	generation, err := s.repo.Generation(ctx)
 	if err != nil {
 		return nil, err
 	}
-	key := abi + "\x00" + device
+	key := fmt.Sprint(t.ABI, "\x00", t.Device, "\x00", t.Channel, "\x00", t.Protocol)
 	s.indexes.mu.Lock()
 	cached := s.indexes.entries[key]
 	s.indexes.mu.Unlock()
 	if cached != nil && cached.generation == generation {
 		return cached, nil
 	}
-	apps, err := s.repo.Index(ctx, abi, device)
+	apps, err := s.repo.Index(ctx, t)
 	if err != nil {
 		return nil, err
 	}
@@ -87,12 +90,12 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
-	abi, device, ok := target(query.Get("abi"), query.Get("device"))
+	t, ok := target(query.Get("abi"), query.Get("device"), query.Get("channel"), query.Get("protocol"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, "abi must be a known ABI and device a code name")
+		writeError(w, http.StatusBadRequest, "abi must be a known ABI, device a code name, channel stable or dev and protocol MAJOR.MINOR")
 		return
 	}
-	index, err := s.signedIndex(r.Context(), abi, device)
+	index, err := s.signedIndex(r.Context(), t)
 	if err != nil {
 		writeFailure(w, err)
 		return

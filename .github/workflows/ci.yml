@@ -54,6 +54,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      # npk-pack and the zip round trip (NS18)
+      - run: cargo clippy -p npk --all-targets --features pack --locked -- -D warnings
+      - run: cargo test -p npk --features pack --locked
 
   arm:
     name: Rust EXEs (ARMv8 AArch32 softfp)

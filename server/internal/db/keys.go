@@ -130,7 +130,7 @@ func (d *DB) ReserveUIDs(ctx context.Context, githubID int64, another bool) (UID
 		var held int
 		var first, last int64
 		if err := tx.QueryRow(ctx, `SELECT count(*), COALESCE(min(first_uid), 0), COALESCE(min(last_uid), 0)
-			FROM uid_ranges WHERE github_id = $1`, githubID).Scan(&held, &first, &last); err != nil {
+			FROM uid_ranges WHERE github_id = $1 AND first_uid >= $2`, githubID, int64(npk.FirstUID)).Scan(&held, &first, &last); err != nil {
 			return err
 		}
 		if held > 0 && !another {
@@ -141,7 +141,7 @@ func (d *DB) ReserveUIDs(ctx context.Context, githubID int64, another bool) (UID
 			return fmt.Errorf("%w: at most %d UID blocks per developer", ErrReviewQuota, maxBlocksPerUser)
 		}
 		var next int64
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(max(last_uid) + 1, $1) FROM uid_ranges`, int64(npk.FirstUID)).
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(max(last_uid) + 1, $1) FROM uid_ranges WHERE first_uid >= $1`, int64(npk.FirstUID)).
 			Scan(&next); err != nil {
 			return err
 		}
@@ -156,6 +156,45 @@ func (d *DB) ReserveUIDs(ctx context.Context, githubID int64, another bool) (UID
 		return workflowAudit(ctx, tx, nil, githubID, "", "reserve_uids", block.String())
 	})
 	return block, err
+}
+
+// GrantSystemUIDs gives NeoSymbian's own UID block (0xE0000000-0xE0FFFFFF, NS18) to the system developer: the account
+// that publishes the ROM apps' updates. The block has one holder; granting it again to the same account is a no-op.
+func (d *DB) GrantSystemUIDs(ctx context.Context, githubID int64) error {
+	if githubID <= 0 {
+		return ErrReviewInvalid
+	}
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := workflowLock(ctx, tx, uidLock); err != nil {
+			return err
+		}
+		var holder int64
+		err := tx.QueryRow(ctx, `SELECT github_id FROM uid_ranges WHERE first_uid = $1`, int64(npk.SystemFirstUID)).Scan(&holder)
+		switch {
+		case err == nil && holder == githubID:
+			return nil
+		case err == nil:
+			return fmt.Errorf("%w: the system block belongs to GitHub account %d", ErrReviewConflict, holder)
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+		block := UIDRange{npk.SystemFirstUID, npk.SystemLastUID}
+		if _, err := tx.Exec(ctx, `INSERT INTO uid_ranges (first_uid, last_uid, github_id) VALUES ($1, $2, $3)`,
+			int64(block.First), int64(block.Last), githubID); err != nil {
+			return err
+		}
+		return workflowAudit(ctx, tx, nil, githubID, "", "grant_system_uids", block.String())
+	})
+}
+
+// SystemDeveloper is the account holding the system block, or 0.
+func (d *DB) SystemDeveloper(ctx context.Context) (int64, error) {
+	var holder int64
+	err := d.pool.QueryRow(ctx, `SELECT github_id FROM uid_ranges WHERE first_uid = $1`, int64(npk.SystemFirstUID)).Scan(&holder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return holder, err
 }
 
 // UIDRanges lists a developer's UID blocks.

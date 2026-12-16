@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
 	"strings"
 	"testing"
 
@@ -54,8 +55,10 @@ func TestRefuses(t *testing.T) {
 		"zip bomb":       npktest.Build(good, []npktest.Entry{{Name: "sys/bin/TEST.EXE", Data: exe}, {Name: "big", Data: bomb}}, devKey),
 		"caps mismatch": npktest.Build(strings.Replace(good, `["NetworkServices"]`, `["NetworkServices","Location"]`, 1),
 			[]npktest.Entry{{Name: "sys/bin/TEST.EXE", Data: exe}}, devKey),
-		"uid outside the block": npktest.Simple(devKey, 0xE0001234, "tasks", "1.0.0", 1, "e32-aarch32"),
-		"unknown abi":           npktest.Simple(devKey, uid, "tasks", "1.0.0", 1, "arm64-linux"),
+		"uid outside the blocks": npktest.Simple(devKey, 0xE2001234, "tasks", "1.0.0", 1, "e32-aarch32"),
+		"bad protocol": npktest.Build(strings.Replace(good, "format = 1", "format = 1\n[requires]\nprotocol = \"1.x\"", 1),
+			[]npktest.Entry{{Name: "sys/bin/TEST.EXE", Data: exe}}, devKey),
+		"unknown abi": npktest.Simple(devKey, uid, "tasks", "1.0.0", 1, "arm64-linux"),
 		"bad target": npktest.Build(good+"[[file]]\nsrc = \"x.txt\"\ntarget = \"c:\\\\sys\\\\bin\\\\EKERN.EXE\"\nsha256 = \""+
 			hexSum("x")+"\"\n", []npktest.Entry{{Name: "sys/bin/TEST.EXE", Data: exe}, {Name: "x.txt", Data: []byte("x")}}, devKey),
 		"private of another sid": npktest.Build(good+"[[file]]\nsrc = \"x.txt\"\ntarget = \"!:\\\\private\\\\10003a3f\\\\x.txt\"\nsha256 = \""+
@@ -88,6 +91,21 @@ func TestAcceptsPrivateAndResourceFiles(t *testing.T) {
 	}
 }
 
+// NeoSymbian's own apps keep their ROM UIDs (NS18); the store decides who may use the block.
+func TestSystemBlockAndProtocol(t *testing.T) {
+	const phone = 0xE0005001
+	exe := npktest.E32(phone, phone, 0, npktest.NetworkServices, 512)
+	m := npktest.Manifest(phone, "phone", "1.0.0", 2612161530, "e32-aarch32", exe, "")
+	m = strings.Replace(m, "format = 1", "format = 1\n[requires]\nprotocol = \"1.19\"", 1)
+	pkg, err := read(t, npktest.Build(m, []npktest.Entry{{Name: "sys/bin/TEST.EXE", Data: exe}}, devKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg.UID != phone || pkg.Protocol != "1.19" {
+		t.Fatalf("uid %#x protocol %q", pkg.UID, pkg.Protocol)
+	}
+}
+
 func FuzzRead(f *testing.F) {
 	f.Add(npktest.Simple(devKey, uid, "tasks", "1.0.0", 1, "e32-aarch32"))
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -98,4 +116,21 @@ func FuzzRead(f *testing.F) {
 func hexSum(s string) string {
 	d := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(d[:])
+}
+
+// testdata/npk-pack.npk is crates/npk's npk-pack output (seed 0x11 × 32): the Rust packer and this reader agree.
+func TestReadsNPKPackOutput(t *testing.T) {
+	data, err := os.ReadFile("testdata/npk-pack.npk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := read(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x11}, 32)).Public().(ed25519.PublicKey)
+	if pkg.Key != "tasks" || pkg.UID != 0xE1000014 || pkg.Code != 2612161530 || pkg.Version != [3]uint32{1, 2, 3} ||
+		pkg.SignerKey != hex.EncodeToString(signer) || strings.Join(pkg.Capabilities, ",") != "NetworkServices,ReadUserData" {
+		t.Fatalf("npk-pack output read as %+v", pkg)
+	}
 }

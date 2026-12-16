@@ -39,6 +39,8 @@ pub struct Record {
     /// The store's detached approval record ([`crate::Approval::record`], one line), kept so a side-load of the same
     /// bytes is still a store install (NS16).
     pub approval: Option<String>,
+    /// An `.npk`'s build code (0: none). A system package's update must be above the ROM's and the installed one.
+    pub code: u64,
 }
 
 impl Record {
@@ -76,6 +78,9 @@ impl Record {
         if let Some(a) = &self.approval {
             let _ = writeln!(t, "approval={}", a.replace(['\n', '\r'], " "));
         }
+        if self.code != 0 {
+            let _ = writeln!(t, "code={}", self.code);
+        }
         t
     }
 
@@ -96,6 +101,7 @@ impl Record {
             runs: Vec::new(),
             nulls: Vec::new(),
             approval: None,
+            code: 0,
         };
         for line in text.lines() {
             line.split_once('=')
@@ -148,6 +154,7 @@ fn field(r: &mut Record, k: &str, v: &str) -> Option<()> {
         }
         "null" => r.nulls.push(v.to_string()),
         "approval" => r.approval = Some(v.to_string()),
+        "code" => r.code = v.parse().ok()?,
         _ => {}
     }
     Some(())
@@ -243,6 +250,7 @@ pub(crate) mod tests {
             runs: vec![("E:\\sys\\bin\\x.exe".into(), 4)],
             nulls: vec!["C:\\private\\e1000001\\x.ini".into()],
             approval: Some(r#"{"payload":"eyJ9","signature":"AA=="}"#.into()),
+            code: 2612161530,
         }
     }
 

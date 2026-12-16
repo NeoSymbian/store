@@ -121,14 +121,18 @@ func importRelease(ctx context.Context, tx pgx.Tx, appID string, release catalog
 	if devices == nil {
 		devices = []string{}
 	}
+	protocol, err := catalog.ParseProtocol(release.Protocol)
+	if err != nil {
+		return err
+	}
 	var releaseID int64
 	err = tx.QueryRow(ctx, `INSERT INTO releases
 		(app_id, code, major, minor, build, format, sha256, controller, requested_caps, provenance, licence,
-		 redistribution_proof, approver, notes, status, abi, devices, dev_key_id, approved_system_caps)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'pending', $15, $16, $17, $18) RETURNING id`,
+		 redistribution_proof, approver, notes, status, abi, devices, dev_key_id, approved_system_caps, channel, min_protocol)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'pending', $15, $16, $17, $18, $19, $20) RETURNING id`,
 		appID, code, major, minor, build, release.Format, release.SHA256, release.Metadata, capabilities,
 		release.Input.Source, release.Input.Licence, release.Proof, release.Input.ApprovedBy, release.Input.Notes,
-		abi, devices, devKeyID, approvedCaps).
+		abi, devices, devKeyID, approvedCaps, channel(release.Channel), protocol).
 		Scan(&releaseID)
 	if err != nil {
 		return err
@@ -177,13 +181,14 @@ func npkSigner(ctx context.Context, tx pgx.Tx, release catalog.PreparedRelease) 
 	return id, owner, nil
 }
 
-func listedReleases(ctx context.Context, tx pgx.Tx, appID string) ([]catalog.Release, error) {
+func listedReleases(ctx context.Context, tx pgx.Tx, appID, ch string) ([]catalog.Release, error) {
 	rows, err := tx.Query(ctx, `SELECT r.id, a.package_uid, r.code, format('%s.%s.%s', r.major, r.minor, r.build),
 		r.format, r.sha256, r.notes, r.licence, a.package_vendor, b.size, r.requested_caps,
-		r.approved_system_caps, r.abi, r.devices, r.approval_payload, r.approval_signature
+		r.approved_system_caps, r.abi, r.devices, r.approval_payload, r.approval_signature,
+		r.channel, COALESCE(array_to_string(r.min_protocol, '.'), '')
 		FROM releases r JOIN apps a ON a.id = r.app_id JOIN package_blobs b ON b.sha256 = r.sha256
-		WHERE a.id = $1 AND a.status = 'listed' AND r.status = 'approved'
-		ORDER BY r.abi, r.code DESC`, appID)
+		WHERE a.id = $1 AND a.status = 'listed' AND r.status = 'approved' AND (r.channel = 'stable' OR $2 = 'dev')
+		ORDER BY r.abi, r.code DESC`, appID, ch)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +197,7 @@ func listedReleases(ctx context.Context, tx pgx.Tx, appID string) ([]catalog.Rel
 		err := row.Scan(&release.ID, &release.UID, &release.Code, &release.Version,
 			&release.Format, &release.SHA256, &release.Notes, &release.Licence, &release.Vendor,
 			&release.Size, &release.Capabilities, &release.SystemCaps, &release.ABI, &release.Devices,
-			&release.Approval.Payload, &release.Approval.Signature)
+			&release.Approval.Payload, &release.Approval.Signature, &release.Channel, &release.Protocol)
 		release.Download = "/dl/" + release.SHA256
 		return release, err
 	})

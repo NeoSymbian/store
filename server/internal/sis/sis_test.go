@@ -34,6 +34,25 @@ func TestController(t *testing.T) {
 	}
 }
 
+func TestLanguagesAndFileSummary(t *testing.T) {
+	file := slices.Concat(wrap(stringField, utf16Bytes("c:\\data\\x.txt")), wrap(stringField, nil),
+		wrap(hashField, nil), words(opInstall, 0, 4, 0, 4, 0, 0))
+	block := slices.Concat(list(fileDescriptionField, file, file), list(controllerField), list(ifField))
+	languages := wrap(supportedLanguagesField, list(languageField, words(1), words(93)))
+	data := makePackage(t, false, testUID, packageControllerWith(block, languages))
+	pkg, err := Read(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pkg.Languages, []uint32{1, 93}) || pkg.Files != 2 || pkg.InstalledBytes != 8 {
+		t.Fatalf("languages %v, %d files, %d bytes", pkg.Languages, pkg.Files, pkg.InstalledBytes)
+	}
+	data = makePackage(t, false, testUID, packageControllerWith(fileBlock(), wrap(supportedLanguagesField, words(7))))
+	if pkg, err = Read(bytes.NewReader(data), int64(len(data))); err != nil || pkg.Languages != nil {
+		t.Fatalf("a malformed language list must only leave Languages empty: %v %v", pkg.Languages, err)
+	}
+}
+
 func TestRejectInvalidPackage(t *testing.T) {
 	valid := makePackage(t, false, testUID, packageController(fileBlock()))
 	largeController := slices.Clone(valid)
@@ -101,6 +120,11 @@ func fileBlockWithIndex(index, length uint32) []byte {
 }
 
 func packageController(install []byte) []byte {
+	return packageControllerWith(install, nil)
+}
+
+// packageControllerWith adds SupportedLanguages after SISInfo, where the controller keeps it.
+func packageControllerWith(install, languages []byte) []byte {
 	info := slices.Concat(
 		wrap(uidField, words(testUID)), wrap(stringField, utf16Bytes("Vendor")),
 		list(stringField, utf16Bytes("Example")), list(stringField, utf16Bytes("Vendor")),
@@ -112,7 +136,7 @@ func packageController(install []byte) []byte {
 		list(stringField, utf16Bytes("Symbian^3")),
 	)
 	return wrap(controllerField, slices.Concat(
-		wrap(infoField, info), wrap(prerequisitesField, slices.Concat(list(dependencyField, target), list(dependencyField))),
+		wrap(infoField, info), languages, wrap(prerequisitesField, slices.Concat(list(dependencyField, target), list(dependencyField))),
 		wrap(installBlockField, install), wrap(dataIndexField, words(0)),
 	))
 }
