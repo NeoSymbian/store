@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# NEOINST.EXE and INSTCLI.EXE (later NEOSTORE.EXE, SISREGSRV.EXE): built only for targets/armv8a-neosymbian-eabi.json
+# with a pinned nightly (build-std), like neoui/symbian. The e32 pin must match neoui's: one e32 (it defines the global
+# allocator) per EXE across the ROM.
+[workspace]
+resolver = "3"
+members = ["inst", "client", "instcli"]
+
+[workspace.dependencies]
+e32 = { git = "https://github.com/NeoSymbian/e32-rs", rev = "f808b4399cb91724821bf89aad43eb31aa3b8111", features = ["critical-section"] }
+sis = { path = "../crates/sis" }
+inst-core = { path = "../crates/inst-core" }
+inst-ipc = { path = "../crates/inst-ipc" }
+inst-client = { path = "client" }
+# the UI server's protocol, at neoui main (NEOINST is a shell service, 1.19)
+neoui-proto = { git = "https://github.com/NeoSymbian/neoui", rev = "0521225875ccc50135bd902f1643b9d33a5b8f2e" }
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+codegen-units = 1
+lto = true
+
+[profile.dev]
+panic = "abort"

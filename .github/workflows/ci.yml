@@ -42,3 +42,31 @@ jobs:
         run: docker build --file Dockerfile.minio --tag "$STORE_TEST_MINIO_IMAGE" .
       - name: Run PostgreSQL and MinIO integration tests
         run: go test -count=1 ./...
+
+  host:
+    name: Rust host crates
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  arm:
+    name: Rust EXEs (ARMv8 AArch32 softfp)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: symbian
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: cargo fmt --all --check
+      - run: cargo clippy-arm --workspace --locked -- -D warnings
+      - run: cargo arm --locked
+

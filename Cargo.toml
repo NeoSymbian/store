@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# The host workspace of the phone side of NeoStore (docs apps/store.md): the package readers and the installer's model,
+# no_std + alloc, tested on the host. The EXEs are the separate symbian/ workspace (ARMv8, nightly build-std); the Go
+# server is server/.
+[workspace]
+resolver = "3"
+members = ["crates/sis", "crates/inst-core", "crates/inst-ipc"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+

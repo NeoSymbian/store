@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Install targets legacy tools/sis.py unpacks from frozenbubble.sis (generated once with it).
+!:\sys\bin\FrozenBubble.exe
+!:\resource\apps\FrozenBubble.rsc
+!:\private\10003a3f\import\apps\FrozenBubble_reg.rsc
+!:\resource\apps\FrozenBubble.mif
+!:\resource\apps\FrozenBubble.mbm
+!:\private\A0002AAA\root.mbm
+!:\private\A0002AAA\menu.mbm
+!:\private\A0002AAA\balls.mbm
+!:\private\A0002AAA\shoot.mbm
+!:\private\A0002AAA\pinguins.mbm
+!:\private\A0002AAA\levels
+!:\private\A0002AAA\stick.snd
+!:\private\A0002AAA\launch.snd
+!:\private\A0002AAA\destroy_group.snd
+!:\private\A0002AAA\applause.snd
+!:\private\A0002AAA\cancel.snd
+!:\private\A0002AAA\hurry.snd
+!:\private\A0002AAA\lose.snd
+!:\private\A0002AAA\menu_change.snd
+!:\private\A0002AAA\menu_selected.snd
+!:\private\A0002AAA\newroot_solo.snd
+!:\private\A0002AAA\noh.snd
+!:\private\A0002AAA\rebound.snd
+!:\private\A0002AAA\snore.snd
+!:\private\A0002AAA\typewriter.snd
+!:\private\A0002AAA\backup_registration.xml
