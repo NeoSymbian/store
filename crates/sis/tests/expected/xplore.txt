@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Install targets legacy tools/sis.py unpacks from xplore.sis (generated once with it).
+!:\private\a0000bcd\app.bin
+!:\sys\bin\Xplore.exe
+!:\resource\apps\Xplore.rsc
+!:\private\10003a3f\import\apps\Xplore_reg.rsc
+!:\resource\apps\Xplore.mif
+!:\private\a0000bcd\Explorer\Data.dta
+!:\private\a0000bcd\Explorer\License.txt
+!:\private\a0000bcd\Explorer\cnt.p
