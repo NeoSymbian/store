@@ -3,3 +3,5 @@ NEOINST.EXE    0xE0009002  libneoinst.a
 INSTCLI.EXE    0xE0009005  libinstcli.a
 SISREG.EXE     0xE0009003  libsisreg.a
 NEOSTORE.EXE   0xE0009001  libneostore.a  caps=AllFiles npk=store
+# test only (docs apps/store.md ST9): the 2010 registry client's read set against SISREG; also copy sisreg/sisregt.cpp to build's rust/
+# SISREGT.EXE    0xE0009006  -  rust/sisregt.cpp  libs=sisregistryclient
