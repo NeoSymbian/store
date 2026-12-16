@@ -7,5 +7,6 @@
 [store]
 version = "0.1"
 name = "NeoStore"
+exe = "NEOSTORE.EXE"  # the package's UID and launcher (STOREGET, from browser, is listed first)
 caption = "Apps and updates for NeoSymbian"
 group = "Apps"
