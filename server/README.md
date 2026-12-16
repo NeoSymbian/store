@@ -304,8 +304,39 @@ neostore admin uid-range --github-id ID [--another]
 `neostore admin import` also accepts an `.npk` `release.package` on a `neo`
 listing, signed by a registered key.
 
-The admin's queue links to `/console/reports`. That page lists reported and
-hidden reviews, and the admin can hide or show each one there.
+## Console pages
+
+The console follows the canvas Store page's `store-web-*` boards. Its sidebar
+holds My apps, New release, Reviews and Signing keys, plus Review queue and
+Developers for the admin.
+
+- **My apps** (`/console/`) is one table: version, status, rating and
+  installs per live app, then each open or refused submission.
+- **New release** (`/console/release`) picks an app and opens its draft's
+  release page. After an upload, the page shows what the server read from
+  `manifest.toml` or the SIS controller, and flags capabilities that are new
+  since the last release.
+- **Reviews** (`/console/reviews`) lists the ratings on the developer's own
+  apps, read-only. Moderation is the admin's.
+- **Review queue** (`/console/review`) shows what each submission is (new,
+  update or listing edit), the capabilities it adds and how long it has
+  waited. Reported reviews are listed below it, with Hide and Keep;
+  `/console/reports` lists them on their own page.
+- **Developers** (`/console/developers`) lists console accounts with their
+  apps, active keys, UID range and last activity. The admin can revoke a key
+  or suspend an account with a note. Suspension signs the developer out,
+  refuses sign-in, and returns their pending submissions with the note. Listed
+  apps stay listed. Every suspension is audited in `st2_audit`.
+
+**Installs** counts download starts per package in `release_downloads`. A
+`/dl` response counts once when it is a 200, or a 206 whose range starts at
+byte 0. Resumes and HEAD requests don't count. It is not a count of devices
+or of completed installs. The counter lives outside `releases`, because that
+table's generation trigger would drop the signed index cache on every
+download.
+
+The pages use self-hosted Inter (`static/inter.ttf`, OFL-1.1, licence served
+beside it) and no third-party requests.
 
 ## Checks
 
