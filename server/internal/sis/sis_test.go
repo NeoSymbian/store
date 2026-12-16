@@ -53,6 +53,17 @@ func TestLanguagesAndFileSummary(t *testing.T) {
 	}
 }
 
+func TestOperationZeroInstalls(t *testing.T) {
+	file := slices.Concat(wrap(stringField, utf16Bytes("c:\\resource\\apps\\x.r01")), wrap(stringField, nil),
+		wrap(hashField, nil), words(0, 0, 4, 0, 4, 0, 0))
+	block := slices.Concat(list(fileDescriptionField, file), list(controllerField), list(ifField))
+	data := makePackage(t, false, testUID, packageController(block))
+	pkg, err := Read(bytes.NewReader(data), int64(len(data)))
+	if err != nil || pkg.Files != 1 || pkg.InstalledBytes != 4 {
+		t.Fatalf("operation 0: %v, %d files, %d bytes", err, pkg.Files, pkg.InstalledBytes)
+	}
+}
+
 func TestRejectInvalidPackage(t *testing.T) {
 	valid := makePackage(t, false, testUID, packageController(fileBlock()))
 	largeController := slices.Clone(valid)

@@ -357,6 +357,10 @@ func (p *packageFiles) readFile(data []byte, files []fileFrame, logo bool) error
 
 	target := len(fields[0]) != 0
 	op := little.Uint32(scalars[:4])
+	if op == 0 {
+		// Some makesis builds wrote 0; the 2010 installer copies every file that isn't FN, so 0 installs like 1.
+		op = opInstall
+	}
 	want := fileFrame{compressed: little.Uint64(scalars[8:16]), uncompressed: little.Uint64(scalars[16:24])}
 	switch op {
 	case opNull:
