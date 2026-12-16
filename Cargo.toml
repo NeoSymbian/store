@@ -4,7 +4,7 @@
 # server is server/.
 [workspace]
 resolver = "3"
-members = ["crates/sis", "crates/inst-core", "crates/inst-ipc"]
+members = ["crates/sis", "crates/inst-core", "crates/inst-ipc", "crates/storeget-ipc"]
 
 [workspace.package]
 version = "0.1.0"
