@@ -272,3 +272,20 @@ func TestOwnerReviewsOnlyForOwnApps(t *testing.T) {
 		}
 	}
 }
+
+func TestAssetURLsCarryTheContentHash(t *testing.T) {
+	rec := httptest.NewRecorder()
+	render(rec, http.StatusOK, "keys", page{Title: "Keys", Console: true, Login: "dev", Data: keysPage{}})
+	url := AssetURL("store.css")
+	if !strings.HasPrefix(url, "/store-assets/store.css?v=") || len(url) != len("/store-assets/store.css?v=")+10 ||
+		!strings.Contains(rec.Body.String(), `href="`+url+`"`) {
+		t.Fatalf("page does not link the versioned stylesheet %q", url)
+	}
+	mux := http.NewServeMux()
+	New(&fakeCatalogue{}, nil).RegisterPublic(mux)
+	served := httptest.NewRecorder()
+	mux.ServeHTTP(served, httptest.NewRequest(http.MethodGet, url, nil))
+	if served.Code != http.StatusOK || !strings.Contains(served.Body.String(), "--accent") {
+		t.Fatalf("versioned stylesheet not served: %d", served.Code)
+	}
+}

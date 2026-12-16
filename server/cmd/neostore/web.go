@@ -74,6 +74,7 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 		if err != nil {
 			return nil, err
 		}
+		auth.Stylesheet = web.AssetURL("store.css")
 		login, err := auth.New(auth.Config{
 			Origin:       origin.String(),
 			ClientID:     os.Getenv("STORE_GITHUB_CLIENT_ID"),

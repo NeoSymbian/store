@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}} · NeoStore</title>
-  <link rel="stylesheet" href="/store-assets/store.css">
-  <link rel="icon" href="/store-assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="{{asset "store.css"}}">
+  <link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
 </head>
 <body class="{{if .Console}}console-page{{else}}public{{end}}">
 {{template "sprite"}}

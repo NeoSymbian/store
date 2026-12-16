@@ -114,7 +114,7 @@
   <div><a class="button secondary" href="/console/submissions/{{$id}}/release"><svg class="ic" aria-hidden="true"><use href="#g-upload"/></svg>New release</a></div>
   {{end}}
 </section>
-<script defer src="/store-assets/upload.js"></script>
+<script defer src="{{asset "upload.js"}}"></script>
 {{template "foot" .}}
 {{end}}
 
@@ -212,7 +212,7 @@
   <div class="actions"><button class="button secondary">Save draft</button></div>
   <p class="error upload-error" role="alert" hidden></p>
 </form>
-<script defer src="/store-assets/upload.js"></script>
+<script defer src="{{asset "upload.js"}}"></script>
 {{template "foot" .}}
 {{end}}
 

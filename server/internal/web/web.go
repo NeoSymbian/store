@@ -5,7 +5,9 @@ package web
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"fmt"
 	"html/template"
 	"log/slog"
@@ -23,7 +25,36 @@ import (
 //go:embed templates/*.html static/*
 var files embed.FS
 
+// assetVersions maps each static file to a short content hash. Pages link "name?v=hash", so a deploy that changes a
+// file changes its URL and no browser or edge cache serves the old copy.
+var assetVersions = func() map[string]string {
+	entries, err := files.ReadDir("static")
+	if err != nil {
+		panic(err)
+	}
+	versions := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		content, err := files.ReadFile("static/" + entry.Name())
+		if err != nil {
+			panic(err)
+		}
+		sum := sha256.Sum256(content)
+		versions[entry.Name()] = hex.EncodeToString(sum[:5])
+	}
+	return versions
+}()
+
+// AssetURL is the versioned URL of a static file.
+func AssetURL(name string) string {
+	version, ok := assetVersions[name]
+	if !ok {
+		panic("unknown Store asset " + name)
+	}
+	return "/store-assets/" + name + "?v=" + version
+}
+
 var views = template.Must(template.New("store").Funcs(template.FuncMap{
+	"asset":        AssetURL,
 	"size":         formatSize,
 	"screenNumber": func(index int) int { return index + 1 },
 	"ago":          ago,
