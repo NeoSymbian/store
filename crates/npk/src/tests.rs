@@ -183,6 +183,61 @@ mod packed {
             &signed_message(&e[0].2, &[(e[1].0.clone(), sha256(b"x"))])
         ));
     }
+
+    #[test]
+    fn the_phone_reads_what_npk_pack_writes() {
+        let p = phone();
+        let npk = p.pack(&[0x11; 32]).unwrap();
+        let r = crate::read::read(&npk).unwrap();
+        assert_eq!(r.signer, sign(&[0x11; 32], b"")[..32]);
+        let m = &r.manifest;
+        assert_eq!(
+            (m.key.as_str(), m.uid, m.version.as_str(), m.code),
+            ("phone", 0xE000_5001, "0.1.0", 2_612_161_530)
+        );
+        assert_eq!(
+            (m.vendor.as_str(), m.name.as_str(), m.install.as_str()),
+            ("NeoSymbian", "Phone", "upgrade")
+        );
+        assert_eq!(
+            (m.protocol.as_deref(), m.requires.as_slice()),
+            (Some("1.19"), &[(0xE000_5002, 2_612_161_530)][..])
+        );
+        assert_eq!(
+            (m.app.as_deref(), m.resident, m.hidden, m.shutdown_apps),
+            (Some("NEOPHONE.EXE"), true, false, true)
+        );
+        assert_eq!(m.exes.len(), 1);
+        assert_eq!(
+            (m.exes[0].uid3, m.exes[0].caps.clone()),
+            (
+                0xE000_5001,
+                vec!["NetworkServices".to_string(), "ReadUserData".into()]
+            )
+        );
+        assert_eq!(m.files.len(), 1);
+        assert_eq!(
+            (m.files[0].src.as_str(), m.files[0].target.as_str()),
+            ("sys/bin/NEOPHONE.EXE", "!:\\sys\\bin\\NEOPHONE.EXE")
+        );
+        assert_eq!(
+            r.entry("sys/bin/NEOPHONE.EXE"),
+            Some(p.exes[0].image.as_slice())
+        );
+
+        // any changed byte of an entry or the manifest breaks it
+        let exe_at = npk.windows(4).position(|w| w == [0xAA, 0xAA, 0xAA, 0xAA]);
+        for at in [60, npk.len() / 2].into_iter().chain(exe_at) {
+            let mut bad = npk.clone();
+            bad[at] ^= 1;
+            assert!(crate::read::read(&bad).is_err(), "byte {at}");
+        }
+        // another key's signature over the same files is still a valid package: the caller checks the signer
+        let other = crate::read::read(&p.pack(&[0x22; 32]).unwrap()).unwrap();
+        assert_ne!(other.signer, r.signer);
+        assert!(crate::read::read(b"PK\x05\x06").is_err());
+        assert!(crate::read::read(&npk[..npk.len() - 30]).is_err());
+    }
 }
 
 #[test]
@@ -205,4 +260,21 @@ fn upload_header_matches_the_server() {
     let mut both = pk.to_vec();
     both.extend((0..64).map(|i| u8::from_str_radix(&sig[i * 2..i * 2 + 2], 16).unwrap()));
     assert!(verify(&both, &msg));
+}
+
+#[test]
+fn reads_the_servers_fixture() {
+    // made by npk-pack for the Go reader's TestReadsNPKPackOutput (tasks, 0xE1000014, 1.2.3, code 2612161530)
+    let npk = include_bytes!("../../../server/internal/npk/testdata/npk-pack.npk");
+    let r = read::read(npk).unwrap();
+    assert_eq!(
+        (
+            r.manifest.key.as_str(),
+            r.manifest.uid,
+            r.manifest.version.as_str(),
+            r.manifest.code
+        ),
+        ("tasks", 0xE100_0014, "1.2.3", 2_612_161_530)
+    );
+    assert_eq!(r.signer, sign(&[0x11; 32], b"")[..32]);
 }

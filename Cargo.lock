@@ -2704,6 +2704,7 @@ name = "npk"
 version = "0.1.0"
 dependencies = [
  "ed25519-compact",
+ "miniz_oxide 0.9.1",
  "sha2",
  "zip",
 ]

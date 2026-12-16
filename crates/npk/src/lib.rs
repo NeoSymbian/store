@@ -13,6 +13,7 @@ extern crate std;
 
 #[cfg(feature = "pack")]
 pub mod pack;
+pub mod read;
 
 use alloc::format;
 use alloc::string::String;
