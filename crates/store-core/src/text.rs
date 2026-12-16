@@ -8,8 +8,11 @@ use alloc::string::{String, ToString};
 pub fn size(bytes: u64) -> String {
     if bytes >= 100_000 {
         let tenths = (bytes + 50_000) / 100_000;
-        if tenths >= 10_000 {
-            format!("{:.1} GB", tenths as f64 / 10_000.0)
+        if tenths >= 100_000 {
+            format!("{} GB", (tenths + 5_000) / 10_000)
+        } else if tenths >= 10_000 {
+            let t = (tenths + 500) / 1000;
+            format!("{}.{} GB", t / 10, t % 10)
         } else {
             format!("{}.{} MB", tenths / 10, tenths % 10)
         }
@@ -110,7 +113,8 @@ mod tests {
         assert_eq!(size(800_000), "0.8 MB");
         assert_eq!(size(860_000 / 10), "86 KB");
         assert_eq!(size(12), "12 B");
-        assert_eq!(size(21_000_000_000), "21.0 GB");
+        assert_eq!(size(21_000_000_000), "21 GB");
+        assert_eq!(size(5_140_000_000), "5.1 GB");
         assert_eq!(rating(4.66), "4.7");
         assert_eq!(rating(4.0), "4.0");
         assert_eq!(count(860), "860");

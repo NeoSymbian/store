@@ -1,0 +1,1806 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// NEOSTORE.EXE's screens (docs apps/store.md ST7, the canvas's store-* boards, Gestures and Buttons rows): the four
+// tabs Discover · Apps · Games · Updates, the sub-pages (a category, search, an app with its screenshots and
+// About, Installed apps, Settings, a package opened from Files) and the install sheets. The app (symbian/store) and
+// the snapshot tests fill `Store` and answer its callbacks; dialogs, toasts and the shade are the shell's.
+import "@neoui/fonts/NeoSans-Regular.ttf";
+import "@neoui/fonts/NeoSans-Medium.ttf";
+import "@neoui/fonts/NeoSans-SemiBold.ttf";
+import "@neoui/fonts/NeoSans-Bold.ttf";
+import "@neoui/fonts/DejaVuSans.ttf";
+import "@neoui/fonts/DejaVuSansMono.ttf";
+import { Theme, Kit, Scroll, KeyboardFocus, Header, Footer, Tab, Act, NeoList, Button, Chip, Switch, ListRow, SectionHeader, Sheet, Skeleton, Spinner, HeaderButton, Glyph, PageDots } from "@neoui/kit.slint";
+import { Para, AppItem, Colors, Icons, AppIcon, Stars, PlatformBadge, RowButton, AppRow, AppTile, Section, Caps, KeyValue, CapRow, InfoCard, Radio, DriveCard, RadioRow, BottomBar } from "parts.slint";
+import { SearchInput } from "search.slint";
+import { StoreGlyphs } from "@store-gen/glyphs.slint";
+
+export { Theme, Kit, Scroll, KeyboardFocus, AppItem }
+
+// A capability as the sheets list it.
+export struct CapItem {
+    name: string,
+    text: string,
+}
+
+// A label and its value (About's PACKAGE).
+export struct Pair {
+    key: string,
+    value: string,
+    mono: bool,
+}
+
+// The app page's facts.
+export struct AppInfo {
+    id: string,
+    name: string,
+    developer: string,
+    classic: bool,
+    icon: image,
+    has-icon: bool,
+    tint: color,
+    glyph: int,
+    rating: float,
+    rating-text: string,
+    // "1.2k ratings"
+    count-text: string,
+    size: string,
+    version: string,
+    price: string,
+    category: string,
+    description: string,
+    // the classic card: "S60 3rd Edition · GPL-2.0 · Symbian Signed (expired 2012)"
+    classic-line: string,
+    // the installed card: "Installed on C: · v1.3.0 · 1.6 MB with data"; "" = not installed
+    installed-line: string,
+    // the 5..1 star bars, 0..1
+    histogram: [float],
+}
+
+// A package to install: the sideload page and the consent and options sheets.
+export struct Package {
+    name: string,
+    vendor: string,
+    // "Version 1.64.0 · 0.5 MB · SISX"
+    line: string,
+    // the header's title: the file's name
+    file-name: string,
+    source: string,
+    signer: string,
+    // "Classic apps" for a SIS, "" for an .npk
+    runs-in: string,
+    // "Hayk Studio · reviewed by NeoStore"
+    reviewed: string,
+    icon: image,
+    has-icon: bool,
+    tint: color,
+    glyph: int,
+    caps: [CapItem],
+    // the package's FileText notes
+    note: string,
+    languages: [string],
+    size-text: string,
+    c-free: string,
+    e-free: string,
+}
+
+export global Store {
+    // the footer's tab (Discover 0, Apps 1, Games 2, Updates 3) and the page over it (0 = the tab itself)
+    in-out property <int> tab;
+    in-out property <int> page;
+    // Discover: 0 ready, 1 loading (skeleton), 2 offline
+    in property <int> discover-state;
+    in property <string> banner-kicker: "FEATURED";
+    in property <string> banner-title;
+    in property <string> banner-text;
+    in property <int> banner-count;
+    in property <[AppItem]> new-apps;
+    in property <[AppItem]> classic-apps;
+    in property <[AppItem]> top-apps;
+    // Apps, Games, a category: the chips, the list and its note
+    in property <[string]> chips;
+    in-out property <int> chip;
+    in property <[AppItem]> list;
+    in property <string> list-note: @tr("Sorted by rating");
+    // the sub-page's title (a category, "About Tasks", "1 of 3", the file's name)
+    in property <string> title;
+    // search
+    in-out property <string> query;
+    in property <bool> results;
+    in property <[string]> recent;
+    in property <[[string]]> categories;
+    in-out property <int> search-chip;
+    in property <string> results-note;
+    // the filter sheet: platform 0 all, 1 NeoSymbian, 2 Classic; rating 0 any, 1 3+, 2 4+, 3 4.5+
+    in-out property <bool> filter-open;
+    in-out property <int> filter-only;
+    in-out property <int> filter-rating;
+    in property <string> filter-show;
+    // the app page
+    in property <AppInfo> app;
+    in property <[image]> shots;
+    in-out property <int> shot;
+    in property <[Pair]> about;
+    in property <[CapItem]> about-caps;
+    in property <string> whats-new-title;
+    in property <string> whats-new;
+    // the app page's button: 0 Install, 1 Downloading, 2 Installing, 3 Uninstall + Open, 4 Retry, 5 Update + Open
+    in property <int> action;
+    in property <float> progress;
+    in property <bool> can-open: true;
+    // the install sheets and the sideload page
+    in property <Package> pkg;
+    in-out property <bool> consent-open;
+    in-out property <bool> options-open;
+    // the sideload page: 0 not from NeoStore, 1 the same UID is in the catalogue
+    in property <bool> in-store;
+    // 0 C:, 1 E:
+    in-out property <int> drive;
+    in-out property <int> language;
+    // Installed apps and Updates
+    in property <[string]> library-chips: [@tr("All"), "NeoSymbian", "Classic S60"];
+    in-out property <int> library-chip;
+    in property <[AppItem]> installed;
+    in property <[AppItem]> updates;
+    in property <[AppItem]> current;
+    in property <string> updates-title;
+    in property <string> updates-note;
+    in property <string> checked-note;
+    // settings
+    in-out property <bool> auto-update: true;
+    in-out property <bool> mobile-data;
+    in-out property <bool> show-classic: true;
+    in property <string> drive-text: "C: Phone memory";
+    in property <string> server: "store.neosymbian.org";
+
+    callback tab-picked(int);
+    callback menu-picked(int);
+    callback search();
+    callback searched(string);
+    callback recent-picked(string);
+    callback recent-removed(int);
+    callback category-picked(string);
+    callback chip-picked(int);
+    callback search-chip-picked(int);
+    callback library-chip-picked(int);
+    callback see-all(int);
+    callback banner();
+    callback open-app(string);
+    callback row-acted(string);
+    callback back();
+    callback filter();
+    callback filter-reset();
+    callback filter-apply();
+    callback install();
+    callback cancel();
+    callback open();
+    callback uninstall();
+    callback retry();
+    callback update();
+    callback share();
+    callback shot-picked(int);
+    callback show-about();
+    callback confirm();
+    callback dismissed();
+    callback get-from-store();
+    callback update-all();
+    callback refresh();
+    callback offline-retry();
+    callback wifi-settings();
+    callback library();
+    callback settings-changed();
+    callback pick-drive();
+}
+
+// The pages over the tabs.
+export global Pages {
+    out property <int> category: 1;
+    out property <int> search: 2;
+    out property <int> app: 3;
+    out property <int> screens: 4;
+    out property <int> about: 5;
+    out property <int> library: 6;
+    out property <int> settings: 7;
+    out property <int> sideload: 8;
+}
+
+global Glyphs {
+    out property <image> back: @image-url("@neoui/icons/sys/back.svg");
+    out property <image> search: @image-url("@neoui/icons/sys/search.svg");
+    out property <image> filter: @image-url("@neoui/icons/sys/filter.svg");
+    out property <image> sort: @image-url("@neoui/icons/sys/sort.svg");
+    out property <image> share: @image-url("@neoui/icons/sys/share.svg");
+    out property <image> refresh: @image-url("@neoui/icons/sys/refresh.svg");
+    out property <image> download: @image-url("icons/download.svg");
+    out property <image> open: @image-url("icons/open.svg");
+}
+
+// ⋮ on the root pages (the `menu` board)
+global Menus {
+    out property <[string]> root: [@tr("Installed apps"), @tr("Check for updates"), @tr("Install from file"), @tr("Settings"), @tr("About NeoStore")];
+}
+
+// A row of chips that scrolls sideways; picks one.
+component ChipRow inherits Flickable {
+    in property <[string]> chips;
+    in property <int> current;
+    callback picked(int);
+    height: 48 * Theme.dp;
+    content-width: row.preferred-width;
+    row := HorizontalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-right: 16 * Theme.dp;
+        padding-top: 6 * Theme.dp;
+        padding-bottom: 10 * Theme.dp;
+        spacing: 8 * Theme.dp;
+        for c[i] in root.chips: Chip {
+            text: c;
+            on: i == root.current;
+            toggled => {
+                root.picked(i);
+            }
+        }
+    }
+}
+
+// Discover's horizontal row of tiles.
+component TileRow inherits Flickable {
+    in property <[AppItem]> apps;
+    height: 118 * Theme.dp;
+    content-width: row.preferred-width;
+    row := HorizontalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-right: 16 * Theme.dp;
+        spacing: 12 * Theme.dp;
+        for a in root.apps: AppTile {
+            app: a;
+            clicked => {
+                Store.open-app(a.id);
+            }
+        }
+    }
+}
+
+component DiscoverPage inherits NeoList {
+    pull-refresh: true;
+    refresh => {
+        Store.refresh();
+    }
+    VerticalLayout {
+        alignment: start;
+        if Store.banner-title != "": Rectangle {
+            height: 172 * Theme.dp;
+            Rectangle {
+                x: 16 * Theme.dp;
+                y: 12 * Theme.dp;
+                width: parent.width - 32 * Theme.dp;
+                height: 156 * Theme.dp;
+                border-radius: 16 * Theme.dp;
+                // solid: the software renderer rounds solid fills only
+                background: #4f57e6;
+                Glyph {
+                    x: parent.width - 150 * Theme.dp;
+                    y: 10 * Theme.dp;
+                    source: @image-url("icons/gamepad.svg");
+                    size: 140 * Theme.dp;
+                    colorize: #ffffff22;
+                }
+                VerticalLayout {
+                    padding: 18 * Theme.dp;
+                    spacing: 4 * Theme.dp;
+                    alignment: start;
+                    Text {
+                        text: Store.banner-kicker;
+                        color: #ffffffcc;
+                        font-size: 11.5 * Theme.dp;
+                        font-weight: 700;
+                        letter-spacing: 1 * Theme.dp;
+                    }
+                    Text {
+                        text: Store.banner-title;
+                        color: white;
+                        font-size: 22 * Theme.dp;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                        width: 240 * Theme.dp;
+                    }
+                    Text {
+                        text: Store.banner-text;
+                        color: #ffffffdd;
+                        font-size: 13.5 * Theme.dp;
+                        wrap: word-wrap;
+                        width: 240 * Theme.dp;
+                    }
+                }
+                if Store.banner-count > 1: HorizontalLayout {
+                    x: 18 * Theme.dp;
+                    y: parent.height - 18 * Theme.dp;
+                    height: 6 * Theme.dp;
+                    spacing: 5 * Theme.dp;
+                    alignment: start;
+                    for i in Store.banner-count: Rectangle {
+                        width: i == 0 ? 16 * Theme.dp : 6 * Theme.dp;
+                        height: 6 * Theme.dp;
+                        border-radius: 3 * Theme.dp;
+                        background: i == 0 ? white : #ffffff66;
+                    }
+                }
+                TouchArea {
+                    clicked => {
+                        Store.banner();
+                    }
+                }
+            }
+        }
+        if Store.new-apps.length > 0: Section {
+            title: @tr("New for NeoSymbian");
+            action: @tr("See all");
+            acted => {
+                Store.see-all(0);
+            }
+        }
+        if Store.new-apps.length > 0: TileRow {
+            apps: Store.new-apps;
+        }
+        if Store.classic-apps.length > 0: Section {
+            title: @tr("Classic S60 apps");
+            action: @tr("See all");
+            acted => {
+                Store.see-all(1);
+            }
+        }
+        if Store.classic-apps.length > 0: TileRow {
+            apps: Store.classic-apps;
+        }
+        if Store.classic-apps.length > 0: Flickable {
+            height: 24 * Theme.dp;
+            content-width: badges.preferred-width;
+            badges := HorizontalLayout {
+                padding-left: 16 * Theme.dp;
+                spacing: 12 * Theme.dp;
+                alignment: start;
+                for a in Store.classic-apps: Rectangle {
+                    width: 76 * Theme.dp;
+                    PlatformBadge {
+                        x: 0;
+                        width: min(parent.width + 6 * Theme.dp, self.preferred-width);
+                        classic: true;
+                    }
+                }
+            }
+        }
+        if Store.top-apps.length > 0: Section {
+            title: @tr("Top rated");
+            action: @tr("See all");
+            acted => {
+                Store.see-all(2);
+            }
+        }
+        for a[i] in Store.top-apps: AppRow {
+            app: a;
+            divider: i < Store.top-apps.length - 1;
+            clicked => {
+                Store.open-app(a.id);
+            }
+            acted => {
+                Store.row-acted(a.id);
+            }
+        }
+        Rectangle {
+            height: 12 * Theme.dp;
+        }
+    }
+}
+
+component Bone inherits Rectangle {
+    background: Theme.field;
+    border-radius: 6 * Theme.dp;
+}
+
+component LoadingPage inherits VerticalLayout {
+    alignment: start;
+    padding-top: 12 * Theme.dp;
+    Rectangle {
+        height: 160 * Theme.dp;
+        Bone {
+            x: 16 * Theme.dp;
+            width: parent.width - 32 * Theme.dp;
+            border-radius: 16 * Theme.dp;
+        }
+    }
+    Section {
+        title: @tr("New for NeoSymbian");
+    }
+    HorizontalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-top: 12 * Theme.dp;
+        padding-bottom: 12 * Theme.dp;
+        spacing: 12 * Theme.dp;
+        alignment: start;
+        for i in 4: Bone {
+            width: 68 * Theme.dp;
+            height: 68 * Theme.dp;
+            border-radius: 16 * Theme.dp;
+        }
+    }
+    Skeleton {
+        rows: 3;
+        avatar: true;
+    }
+}
+
+component OfflinePage inherits VerticalLayout {
+    alignment: center;
+    spacing: 14 * Theme.dp;
+    padding-left: 32 * Theme.dp;
+    padding-right: 32 * Theme.dp;
+    HorizontalLayout {
+        alignment: center;
+        Glyph {
+            source: @image-url("icons/cloud_off.svg");
+            size: 56 * Theme.dp;
+            colorize: Theme.text-dim;
+        }
+    }
+    Text {
+        text: @tr("No connection");
+        color: Theme.text;
+        font-size: 19 * Theme.dp;
+        font-weight: 600;
+        horizontal-alignment: center;
+    }
+    Text {
+        text: @tr("NeoStore needs Wi-Fi or mobile data. Installed apps keep working, and the catalogue loads from the last copy when there is one.");
+        color: Theme.text-secondary;
+        font-size: 14 * Theme.dp;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 10 * Theme.dp;
+        padding-top: 8 * Theme.dp;
+        Button {
+            text: @tr("Wi-Fi settings");
+            primary: false;
+            clicked => {
+                Store.wifi-settings();
+            }
+        }
+        Button {
+            text: @tr("Retry");
+            icon: Glyphs.refresh;
+            has-icon: true;
+            clicked => {
+                Store.offline-retry();
+            }
+        }
+    }
+}
+
+// Apps, Games, a category, search results: chips (or a note), "Sorted by rating · Filter", the rows.
+component ListPage inherits NeoList {
+    in property <bool> chips: true;
+    in property <bool> sort-line: true;
+    in property <string> note;
+    VerticalLayout {
+        alignment: start;
+        if root.chips: ChipRow {
+            chips: Store.chips;
+            current: Store.chip;
+            picked(i) => {
+                Store.chip = i;
+                Store.chip-picked(i);
+            }
+        }
+        if root.note != "": Rectangle {
+            height: 36 * Theme.dp;
+            Text {
+                x: 16 * Theme.dp;
+                text: root.note;
+                color: Theme.text-secondary;
+                font-size: 13.5 * Theme.dp;
+            }
+        }
+        if root.sort-line: Rectangle {
+            height: 36 * Theme.dp;
+            Text {
+                x: 16 * Theme.dp;
+                text: Store.list-note;
+                color: Theme.text-dim;
+                font-size: 13 * Theme.dp;
+            }
+            Rectangle {
+                x: parent.width - self.width - 8 * Theme.dp;
+                width: f.preferred-width + 16 * Theme.dp;
+                f := HorizontalLayout {
+                    alignment: center;
+                    spacing: 6 * Theme.dp;
+                    VerticalLayout {
+                        alignment: center;
+                        Glyph {
+                            source: Glyphs.filter;
+                            size: 18 * Theme.dp;
+                            colorize: Theme.text-secondary;
+                        }
+                    }
+                    Text {
+                        text: @tr("Filter");
+                        color: Theme.text-secondary;
+                        font-size: 14 * Theme.dp;
+                        vertical-alignment: center;
+                    }
+                }
+                TouchArea {
+                    clicked => {
+                        Kit.accept();
+                        Store.filter();
+                    }
+                }
+            }
+        }
+        for a[i] in Store.list: AppRow {
+            app: a;
+            clicked => {
+                Store.open-app(a.id);
+            }
+            acted => {
+                Store.row-acted(a.id);
+            }
+        }
+        @children
+    }
+}
+
+component UpdatesPage inherits NeoList {
+    pull-refresh: true;
+    refresh => {
+        Store.refresh();
+    }
+    VerticalLayout {
+        alignment: start;
+        if Store.updates.length > 0: HorizontalLayout {
+            height: 64 * Theme.dp;
+            padding-left: 16 * Theme.dp;
+            padding-right: 16 * Theme.dp;
+            spacing: 12 * Theme.dp;
+            VerticalLayout {
+                alignment: center;
+                spacing: 2 * Theme.dp;
+                horizontal-stretch: 1;
+                Text {
+                    text: Store.updates-title;
+                    color: Theme.text;
+                    font-size: 17 * Theme.dp;
+                    font-weight: 600;
+                }
+                Text {
+                    text: Store.updates-note;
+                    color: Theme.text-dim;
+                    font-size: 13 * Theme.dp;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Update all");
+                    icon: @image-url("icons/update.svg");
+                    has-icon: true;
+                    clicked => {
+                        Store.update-all();
+                    }
+                }
+            }
+        }
+        for a[i] in Store.updates: AppRow {
+            app: a;
+            divider: i < Store.updates.length - 1;
+            clicked => {
+                Store.open-app(a.id);
+            }
+            acted => {
+                Store.row-acted(a.id);
+            }
+        }
+        if Store.current.length > 0: Section {
+            title: @tr("Installed");
+        }
+        for a[i] in Store.current: AppRow {
+            app: a;
+            clicked => {
+                Store.open-app(a.id);
+            }
+            acted => {
+                Store.row-acted(a.id);
+            }
+        }
+    }
+}
+
+component UpToDate inherits VerticalLayout {
+    alignment: center;
+    spacing: 10 * Theme.dp;
+    HorizontalLayout {
+        alignment: center;
+        Glyph {
+            source: @image-url("@neoui/icons/sys/check.svg");
+            size: 52 * Theme.dp;
+            colorize: Colors.ok;
+        }
+    }
+    Text {
+        text: @tr("Everything is up to date");
+        color: Theme.text;
+        font-size: 19 * Theme.dp;
+        font-weight: 600;
+        horizontal-alignment: center;
+    }
+    Text {
+        text: Store.checked-note;
+        color: Theme.text-dim;
+        font-size: 14 * Theme.dp;
+        horizontal-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: center;
+        padding-top: 8 * Theme.dp;
+        Button {
+            text: @tr("Installed apps");
+            primary: false;
+            icon: @image-url("icons/list.svg");
+            has-icon: true;
+            clicked => {
+                Store.library();
+            }
+        }
+    }
+}
+
+component SearchPage inherits NeoList {
+    VerticalLayout {
+        alignment: start;
+        if !Store.results && Store.recent.length > 0: Caps {
+            text: @tr("Recent");
+        }
+        if !Store.results: VerticalLayout {
+            for r[i] in Store.recent: Rectangle {
+                height: 48 * Theme.dp;
+                background: rt.pressed ? Theme.pressed : transparent;
+                rt := TouchArea {
+                    clicked => {
+                        Store.recent-picked(r);
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 16 * Theme.dp;
+                    padding-right: 4 * Theme.dp;
+                    spacing: 16 * Theme.dp;
+                    VerticalLayout {
+                        alignment: center;
+                        Glyph {
+                            source: @image-url("@neoui/icons/sys/recents.svg");
+                            size: 20 * Theme.dp;
+                            colorize: Theme.text-dim;
+                        }
+                    }
+                    Text {
+                        text: r;
+                        color: Theme.text;
+                        font-size: 16 * Theme.dp;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    HeaderButton {
+                        icon: @image-url("@neoui/icons/sys/close.svg");
+                        label: @tr("Remove");
+                        clicked => {
+                            Store.recent-removed(i);
+                        }
+                    }
+                }
+            }
+        }
+        if !Store.results && Store.categories.length > 0: Caps {
+            text: @tr("Categories");
+        }
+        // the chips wrap in the rows the app makes (Slint has no flow layout)
+        if !Store.results: VerticalLayout {
+            padding-top: 6 * Theme.dp;
+            padding-left: 16 * Theme.dp;
+            spacing: 8 * Theme.dp;
+            for row in Store.categories: HorizontalLayout {
+                spacing: 8 * Theme.dp;
+                alignment: start;
+                for c in row: Chip {
+                    text: c;
+                    toggled => {
+                        self.on = false;
+                        Store.category-picked(c);
+                    }
+                }
+            }
+        }
+        if Store.results: ChipRow {
+            chips: [@tr("All"), "NeoSymbian", "Classic S60"];
+            current: Store.search-chip;
+            picked(i) => {
+                Store.search-chip = i;
+                Store.search-chip-picked(i);
+            }
+        }
+        if Store.results: VerticalLayout {
+            for a in Store.list: AppRow {
+                app: a;
+                clicked => {
+                    Store.open-app(a.id);
+                }
+                acted => {
+                    Store.row-acted(a.id);
+                }
+            }
+        }
+        if Store.results: Para {
+            text: Store.results-note;
+            color: Theme.text-dim;
+            font-size: 13 * Theme.dp;
+        }
+    }
+}
+
+// The app page's main button(s).
+component ActionRow inherits HorizontalLayout {
+    padding-left: 16 * Theme.dp;
+    padding-right: 16 * Theme.dp;
+    padding-bottom: 14 * Theme.dp;
+    spacing: 10 * Theme.dp;
+    height: 58 * Theme.dp;
+    if Store.action == 0: Button {
+        horizontal-stretch: 1;
+        text: @tr("Install");
+        icon: Glyphs.download;
+        has-icon: true;
+        clicked => {
+            Store.install();
+        }
+    }
+    if Store.action == 1 || Store.action == 2: Rectangle {
+        horizontal-stretch: 1;
+        border-radius: 22 * Theme.dp;
+        clip: true;
+        background: Store.action == 1 ? #1f3a66 : Theme.accent;
+        if Store.action == 1: Rectangle {
+            x: 0;
+            width: parent.width * max(0, min(1, Store.progress));
+            background: Theme.accent;
+        }
+        Text {
+            text: Store.action == 1 ? @tr("Downloading · {} %", round(Store.progress * 100)) : @tr("Installing…");
+            color: white;
+            font-size: 15 * Theme.dp;
+            font-weight: 600;
+        }
+    }
+    if Store.action == 1 || Store.action == 2: Rectangle {
+        width: 44 * Theme.dp;
+        border-radius: 22 * Theme.dp;
+        background: ct.pressed ? Theme.pressed : Theme.dialog-button;
+        accessible-role: button;
+        accessible-label: @tr("Cancel");
+        Glyph {
+            source: @image-url("@neoui/icons/sys/close.svg");
+            size: 20 * Theme.dp;
+            colorize: Theme.text-secondary;
+            visible: Store.action == 1;
+        }
+        ct := TouchArea {
+            enabled: Store.action == 1;
+            clicked => {
+                Store.cancel();
+            }
+        }
+    }
+    if Store.action == 3 || Store.action == 5: Button {
+        text: @tr("Uninstall");
+        primary: false;
+        clicked => {
+            Store.uninstall();
+        }
+    }
+    if Store.action == 5: Button {
+        horizontal-stretch: 1;
+        text: @tr("Update");
+        icon: @image-url("icons/update.svg");
+        has-icon: true;
+        clicked => {
+            Store.update();
+        }
+    }
+    if Store.action == 3: Button {
+        horizontal-stretch: 1;
+        text: @tr("Open");
+        icon: Glyphs.open;
+        has-icon: true;
+        enabled: Store.can-open;
+        clicked => {
+            Store.open();
+        }
+    }
+    if Store.action == 4: Button {
+        horizontal-stretch: 1;
+        text: @tr("Retry");
+        icon: Glyphs.refresh;
+        has-icon: true;
+        clicked => {
+            Store.retry();
+        }
+    }
+}
+
+component Stat inherits VerticalLayout {
+    in property <string> value;
+    in property <string> label;
+    in property <bool> star;
+    alignment: center;
+    spacing: 3 * Theme.dp;
+    horizontal-stretch: 1;
+    HorizontalLayout {
+        alignment: center;
+        spacing: 3 * Theme.dp;
+        Text {
+            text: root.value;
+            color: Theme.text;
+            font-size: 15 * Theme.dp;
+            font-weight: 600;
+        }
+        if root.star: VerticalLayout {
+            alignment: center;
+            Glyph {
+                source: @image-url("icons/star_fill.svg");
+                size: 13 * Theme.dp;
+                colorize: Colors.star;
+            }
+        }
+    }
+    Text {
+        text: root.label;
+        color: Theme.text-dim;
+        font-size: 11.5 * Theme.dp;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+}
+
+component StatSep inherits VerticalLayout {
+    alignment: center;
+    Rectangle {
+        width: max(1px, Theme.dp);
+        height: 28 * Theme.dp;
+        background: #ffffff1a;
+    }
+}
+
+component AppPage inherits NeoList {
+    VerticalLayout {
+        alignment: start;
+        HorizontalLayout {
+            padding-left: 16 * Theme.dp;
+            padding-right: 16 * Theme.dp;
+            padding-top: 16 * Theme.dp;
+            padding-bottom: 10 * Theme.dp;
+            spacing: 16 * Theme.dp;
+            VerticalLayout {
+                alignment: center;
+                AppIcon {
+                    icon: Store.app.icon;
+                    has-icon: Store.app.has-icon;
+                    tint: Store.app.tint;
+                    glyph: Store.app.glyph;
+                    size: 76 * Theme.dp;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4 * Theme.dp;
+                Text {
+                    text: Store.app.name;
+                    color: Theme.text;
+                    font-size: 22 * Theme.dp;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                if Store.app.developer != "": Text {
+                    text: Store.app.developer;
+                    color: Colors.link;
+                    font-size: 14 * Theme.dp;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    PlatformBadge {
+                        classic: Store.app.classic;
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 8 * Theme.dp;
+            padding-right: 8 * Theme.dp;
+            padding-top: 6 * Theme.dp;
+            padding-bottom: 12 * Theme.dp;
+            height: 62 * Theme.dp;
+            Stat {
+                value: Store.app.rating > 0 ? Store.app.rating-text : "—";
+                label: Store.app.count-text;
+                star: Store.app.rating > 0;
+            }
+            StatSep { }
+            Stat {
+                value: Store.app.size;
+                label: @tr("Size");
+            }
+            StatSep { }
+            Stat {
+                value: Store.app.version;
+                label: @tr("Version");
+            }
+            StatSep { }
+            Stat {
+                value: Store.app.price;
+                label: Store.app.category;
+            }
+        }
+        ActionRow { }
+        if Store.app.installed-line != "" && Store.action == 3: HorizontalLayout {
+            padding-left: 12 * Theme.dp;
+            padding-right: 12 * Theme.dp;
+            padding-bottom: 10 * Theme.dp;
+            InfoCard {
+                kind: 3;
+                title: Store.app.installed-line;
+            }
+        }
+        if Store.app.classic && Store.app.classic-line != "" && Store.action != 3: HorizontalLayout {
+            padding-left: 12 * Theme.dp;
+            padding-right: 12 * Theme.dp;
+            padding-bottom: 10 * Theme.dp;
+            InfoCard {
+                icon: @image-url("icons/classic.svg");
+                title: @tr("Runs in Classic apps");
+                text: Store.app.classic-line;
+            }
+        }
+        if Store.shots.length > 0: Flickable {
+            height: 170 * Theme.dp;
+            content-width: strip.preferred-width;
+            strip := HorizontalLayout {
+                padding-left: 16 * Theme.dp;
+                padding-right: 16 * Theme.dp;
+                padding-bottom: 10 * Theme.dp;
+                spacing: 10 * Theme.dp;
+                for s[i] in Store.shots: Rectangle {
+                    width: 120 * Theme.dp;
+                    border-radius: 10 * Theme.dp;
+                    border-width: max(1px, Theme.dp / 2);
+                    border-color: Theme.card-border;
+                    clip: true;
+                    background: Theme.card;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: s;
+                        image-fit: cover;
+                    }
+                    TouchArea {
+                        clicked => {
+                            Kit.accept();
+                            Store.shot-picked(i);
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 36 * Theme.dp;
+            Text {
+                x: 16 * Theme.dp;
+                y: parent.height - self.height - 6 * Theme.dp;
+                text: @tr("About this app");
+                color: Theme.text;
+                font-size: 16 * Theme.dp;
+                font-weight: 600;
+            }
+            TouchArea {
+                clicked => {
+                    Store.show-about();
+                }
+            }
+        }
+        Para {
+            text: Store.app.description;
+            color: Theme.text;
+            font-size: 14.5 * Theme.dp;
+        }
+        if Store.app.histogram.length == 5: Section {
+            title: @tr("Ratings and reviews");
+        }
+        if Store.app.histogram.length == 5: HorizontalLayout {
+            padding-left: 16 * Theme.dp;
+            padding-right: 16 * Theme.dp;
+            padding-top: 6 * Theme.dp;
+            padding-bottom: 16 * Theme.dp;
+            spacing: 24 * Theme.dp;
+            VerticalLayout {
+                alignment: center;
+                spacing: 4 * Theme.dp;
+                Text {
+                    text: Store.app.rating > 0 ? Store.app.rating-text : "—";
+                    color: Theme.text;
+                    font-size: 40 * Theme.dp;
+                    font-weight: 400;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Stars {
+                        rating: Store.app.rating;
+                        size: 12 * Theme.dp;
+                    }
+                }
+                Text {
+                    text: Store.app.count-text;
+                    color: Theme.text-dim;
+                    font-size: 12 * Theme.dp;
+                    horizontal-alignment: center;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 6 * Theme.dp;
+                for f[i] in Store.app.histogram: HorizontalLayout {
+                    spacing: 8 * Theme.dp;
+                    height: 14 * Theme.dp;
+                    Text {
+                        width: 8 * Theme.dp;
+                        text: 5 - i;
+                        color: Theme.text-secondary;
+                        font-size: 11.5 * Theme.dp;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 6 * Theme.dp;
+                            border-radius: 3 * Theme.dp;
+                            background: #ffffff1f;
+                            Rectangle {
+                                x: 0;
+                                width: max(6 * Theme.dp * (f > 0 ? 1 : 0), parent.width * f);
+                                border-radius: 3 * Theme.dp;
+                                background: Colors.star;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ScreensPage inherits Rectangle {
+    VerticalLayout {
+        padding-top: 48 * Theme.dp;
+        padding-bottom: 16 * Theme.dp;
+        spacing: 16 * Theme.dp;
+        HorizontalLayout {
+            alignment: center;
+            vertical-stretch: 1;
+            Rectangle {
+                width: 270 * Theme.dp;
+                border-radius: 14 * Theme.dp;
+                clip: true;
+                border-width: max(1px, Theme.dp / 2);
+                border-color: Theme.card-border;
+                background: Theme.card;
+                if Store.shots.length > 0: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: Store.shots[Store.shot];
+                    image-fit: contain;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            PageDots {
+                count: Store.shots.length;
+                current: Store.shot;
+            }
+        }
+    }
+    // a swipe sideways turns the page
+    TouchArea {
+        property <length> down;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                self.down = self.mouse-x;
+            } else if e.kind == PointerEventKind.up {
+                if self.mouse-x - self.down < -40 * Theme.dp && Store.shot < Store.shots.length - 1 {
+                    Store.shot += 1;
+                    Store.shot-picked(Store.shot);
+                } else if self.mouse-x - self.down > 40 * Theme.dp && Store.shot > 0 {
+                    Store.shot -= 1;
+                    Store.shot-picked(Store.shot);
+                }
+            }
+        }
+    }
+}
+
+component AboutPage inherits NeoList {
+    VerticalLayout {
+        alignment: start;
+        Caps {
+            text: @tr("Package");
+        }
+        for p[i] in Store.about: KeyValue {
+            key: p.key;
+            value: p.value;
+            mono: p.mono;
+            divider: i < Store.about.length - 1;
+        }
+        if Store.about-caps.length > 0: Caps {
+            text: Store.about-caps.length == 1 ? @tr("Asks for 1 capability") : @tr("Asks for {} capabilities", Store.about-caps.length);
+        }
+        for c in Store.about-caps: CapRow {
+            name: c.name;
+            text: c.text;
+        }
+        if Store.whats-new != "": Caps {
+            text: Store.whats-new-title;
+        }
+        if Store.whats-new != "": Para {
+            text: Store.whats-new;
+            color: Theme.text;
+            font-size: 14.5 * Theme.dp;
+        }
+        Rectangle {
+            height: 16 * Theme.dp;
+        }
+    }
+}
+
+component LibraryPage inherits NeoList {
+    VerticalLayout {
+        alignment: start;
+        ChipRow {
+            chips: Store.library-chips;
+            current: Store.library-chip;
+            picked(i) => {
+                Store.library-chip = i;
+                Store.library-chip-picked(i);
+            }
+        }
+        for a[i] in Store.installed: AppRow {
+            app: a;
+            clicked => {
+                Store.open-app(a.id);
+            }
+        }
+        Para {
+            text: @tr("ROM apps (Phone, Files, …) aren’t listed: they update with the system.");
+            color: Theme.text-dim;
+            font-size: 13 * Theme.dp;
+        }
+    }
+}
+
+component SettingsPage inherits NeoList {
+    VerticalLayout {
+        alignment: start;
+        SectionHeader {
+            text: @tr("Downloads");
+        }
+        ListRow {
+            title: @tr("Update apps automatically");
+            subtitle: @tr("Over Wi-Fi, while charging");
+            has-switch: true;
+            switch-on <=> Store.auto-update;
+            switch-toggled => {
+                Store.settings-changed();
+            }
+        }
+        ListRow {
+            title: @tr("Use mobile data");
+            subtitle: @tr("Ask before downloads over 10 MB");
+            has-switch: true;
+            switch-on <=> Store.mobile-data;
+            switch-toggled => {
+                Store.settings-changed();
+            }
+        }
+        ListRow {
+            title: @tr("Install to");
+            subtitle: Store.drive-text;
+            chevron: true;
+            clicked => {
+                Store.pick-drive();
+            }
+        }
+        SectionHeader {
+            text: @tr("Catalogue");
+        }
+        ListRow {
+            title: @tr("Show Classic S60 apps");
+            subtitle: @tr("They run in Classic apps");
+            has-switch: true;
+            switch-on <=> Store.show-classic;
+            switch-toggled => {
+                Store.settings-changed();
+            }
+        }
+        ListRow {
+            title: @tr("Store server");
+            subtitle: Store.server;
+            divider: false;
+        }
+    }
+}
+
+// A package opened from Files (sideload, sideload-sis, sideload-instore).
+component SideloadPage inherits Rectangle {
+    VerticalLayout {
+        NeoList {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                HorizontalLayout {
+                    padding: 16 * Theme.dp;
+                    padding-bottom: 14 * Theme.dp;
+                    spacing: 16 * Theme.dp;
+                    VerticalLayout {
+                        alignment: center;
+                        AppIcon {
+                            icon: Store.pkg.icon;
+                            has-icon: Store.pkg.has-icon;
+                            tint: Store.pkg.tint;
+                            glyph: Store.pkg.glyph;
+                            size: 72 * Theme.dp;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 3 * Theme.dp;
+                        Text {
+                            text: Store.pkg.name;
+                            color: Theme.text;
+                            font-size: 22 * Theme.dp;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: Store.pkg.vendor;
+                            color: Theme.text-secondary;
+                            font-size: 14 * Theme.dp;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: Store.pkg.line;
+                            color: Theme.text-dim;
+                            font-size: 13 * Theme.dp;
+                            overflow: elide;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 12 * Theme.dp;
+                    padding-right: 12 * Theme.dp;
+                    InfoCard {
+                        kind: Store.in-store ? 2 : 1;
+                        title: Store.in-store ? @tr("Available in NeoStore") : @tr("Not from NeoStore");
+                        text: Store.in-store ? @tr("The same app is in the store, reviewed and signed. Get it there to receive its updates.") : Store.pkg.runs-in != "" ? @tr("Not in the catalogue. It gets user capabilities, never system ones.") : @tr("Signed by the developer only. It gets user capabilities, never system ones.");
+                    }
+                }
+                Caps {
+                    text: Store.in-store ? @tr("This file") : @tr("Details");
+                }
+                KeyValue {
+                    key: @tr("Source");
+                    value: Store.pkg.source;
+                    mono: true;
+                }
+                KeyValue {
+                    key: @tr("Signed by");
+                    value: Store.pkg.signer;
+                    divider: !Store.in-store;
+                }
+                if !Store.in-store && Store.pkg.runs-in != "": KeyValue {
+                    key: @tr("Runs in");
+                    value: Store.pkg.runs-in;
+                    divider: false;
+                }
+                if Store.in-store: Caps {
+                    text: @tr("If installed from this file");
+                }
+                if Store.in-store: Para {
+                    text: @tr("Not from NeoStore: user capabilities only, and NeoStore won’t offer its updates.");
+                    color: Theme.text-secondary;
+                    font-size: 14 * Theme.dp;
+                }
+                // an .npk installs on C: (the board's row); a SIS on either drive
+                if !Store.in-store && Store.pkg.runs-in == "": KeyValue {
+                    key: @tr("Install to");
+                    value: @tr("C: Phone memory");
+                    divider: false;
+                }
+                if !Store.in-store && Store.pkg.runs-in != "": Caps {
+                    text: @tr("Install to");
+                }
+                if !Store.in-store && Store.pkg.runs-in != "": HorizontalLayout {
+                    padding-left: 12 * Theme.dp;
+                    padding-right: 12 * Theme.dp;
+                    spacing: 8 * Theme.dp;
+                    DriveCard {
+                        horizontal-stretch: 1;
+                        title: @tr("C: Phone");
+                        text: Store.pkg.c-free;
+                        on: Store.drive == 0;
+                        picked => {
+                            Store.drive = 0;
+                        }
+                    }
+                    DriveCard {
+                        horizontal-stretch: 1;
+                        title: @tr("E: Mass memory");
+                        text: Store.pkg.e-free;
+                        on: Store.drive == 1;
+                        picked => {
+                            Store.drive = 1;
+                        }
+                    }
+                }
+                if !Store.in-store && Store.pkg.caps.length == 0: Caps {
+                    text: @tr("Capabilities");
+                }
+                if !Store.in-store && Store.pkg.caps.length == 0: HorizontalLayout {
+                    padding-left: 16 * Theme.dp;
+                    padding-right: 16 * Theme.dp;
+                    padding-top: 8 * Theme.dp;
+                    spacing: 12 * Theme.dp;
+                    VerticalLayout {
+                        alignment: center;
+                        Glyph {
+                            source: @image-url("icons/shield.svg");
+                            size: 20 * Theme.dp;
+                            colorize: Colors.shield;
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 1 * Theme.dp;
+                        Text {
+                            text: @tr("User capabilities only");
+                            color: Theme.text;
+                            font-size: 14 * Theme.dp;
+                            font-weight: 500;
+                        }
+                        Text {
+                            text: @tr("System capabilities are never granted to a file");
+                            color: Theme.text-dim;
+                            font-size: 12.5 * Theme.dp;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                if !Store.in-store && Store.pkg.caps.length > 0: Caps {
+                    text: Store.pkg.caps.length == 1 ? @tr("Asks for 1 capability") : @tr("Asks for {} capabilities", Store.pkg.caps.length);
+                }
+                if !Store.in-store: VerticalLayout {
+                    for c in Store.pkg.caps: CapRow {
+                        name: c.name;
+                        text: c.text;
+                    }
+                }
+                Rectangle {
+                    height: 12 * Theme.dp;
+                }
+            }
+        }
+        BottomBar {
+            if !Store.in-store: Button {
+                text: @tr("Cancel");
+                primary: false;
+                clicked => {
+                    Store.cancel();
+                }
+            }
+            if !Store.in-store: Button {
+                horizontal-stretch: 1;
+                text: @tr("Install");
+                icon: Glyphs.download;
+                has-icon: true;
+                clicked => {
+                    Store.confirm();
+                }
+            }
+            if Store.in-store: Button {
+                text: @tr("Install anyway");
+                primary: false;
+                clicked => {
+                    Store.confirm();
+                }
+            }
+            if Store.in-store: Button {
+                horizontal-stretch: 1;
+                text: @tr("Get it from NeoStore");
+                clicked => {
+                    Store.get-from-store();
+                }
+            }
+        }
+    }
+}
+
+// "Install Tasks?": what the app will be able to do (NS07).
+component ConsentSheet inherits Sheet {
+    dismissed => {
+        Store.dismissed();
+    }
+    HorizontalLayout {
+        padding-left: 20 * Theme.dp;
+        padding-right: 20 * Theme.dp;
+        padding-top: 8 * Theme.dp;
+        padding-bottom: 8 * Theme.dp;
+        spacing: 14 * Theme.dp;
+        VerticalLayout {
+            alignment: center;
+            AppIcon {
+                icon: Store.pkg.icon;
+                has-icon: Store.pkg.has-icon;
+                tint: Store.pkg.tint;
+                glyph: Store.pkg.glyph;
+                size: 44 * Theme.dp;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2 * Theme.dp;
+            Text {
+                text: @tr("Install {}?", Store.pkg.name);
+                color: Theme.text;
+                font-size: 18 * Theme.dp;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: Store.pkg.reviewed;
+                color: Theme.text-secondary;
+                font-size: 13 * Theme.dp;
+                overflow: elide;
+            }
+        }
+    }
+    Caps {
+        text: @tr("It will be able to");
+    }
+    for c in Store.pkg.caps: CapRow {
+        name: c.name;
+        text: c.text;
+        shield: false;
+    }
+    HorizontalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-right: 16 * Theme.dp;
+        padding-top: 8 * Theme.dp;
+        Rectangle {
+            height: note.preferred-height + 24 * Theme.dp;
+            border-radius: 12 * Theme.dp;
+            background: Theme.field;
+            note := Text {
+                x: 12 * Theme.dp;
+                width: parent.width - 24 * Theme.dp;
+                text: @tr("User-grantable capabilities only. System capabilities (TCB, AllFiles, …) need store review. Change them later in Settings › Apps.");
+                color: Theme.text-secondary;
+                font-size: 13 * Theme.dp;
+                wrap: word-wrap;
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-right: 16 * Theme.dp;
+        padding-top: 16 * Theme.dp;
+        spacing: 10 * Theme.dp;
+        Button {
+            text: @tr("Cancel");
+            primary: false;
+            clicked => {
+                root.close();
+            }
+        }
+        Button {
+            horizontal-stretch: 1;
+            text: @tr("Install");
+            icon: Glyphs.download;
+            has-icon: true;
+            clicked => {
+                root.open = false;
+                Store.confirm();
+            }
+        }
+    }
+}
+
+// A SIS's choices: language, drive, its text (sis-options).
+component OptionsSheet inherits Sheet {
+    title-start: true;
+    dismissed => {
+        Store.dismissed();
+    }
+    HorizontalLayout {
+        padding-left: 20 * Theme.dp;
+        padding-top: 0;
+        Text {
+            text: @tr("Choices from the .sis package");
+            color: Theme.text-secondary;
+            font-size: 13 * Theme.dp;
+        }
+    }
+    if Store.pkg.languages.length > 1: Caps {
+        text: @tr("Language");
+    }
+    for l[i] in Store.pkg.languages: RadioRow {
+        visible: Store.pkg.languages.length > 1;
+        height: Store.pkg.languages.length > 1 ? 52 * Theme.dp : 0;
+        title: l;
+        on: Store.language == i;
+        picked => {
+            Store.language = i;
+        }
+    }
+    Caps {
+        text: @tr("Install to");
+    }
+    RadioRow {
+        title: @tr("C: Phone memory");
+        text: Store.pkg.size-text + " · " + Store.pkg.c-free;
+        on: Store.drive == 0;
+        picked => {
+            Store.drive = 0;
+        }
+    }
+    RadioRow {
+        title: @tr("E: Mass memory");
+        text: Store.pkg.size-text + " · " + Store.pkg.e-free;
+        on: Store.drive == 1;
+        picked => {
+            Store.drive = 1;
+        }
+    }
+    if Store.pkg.note != "": Caps {
+        text: @tr("Package text");
+    }
+    if Store.pkg.note != "": HorizontalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-right: 16 * Theme.dp;
+        padding-top: 4 * Theme.dp;
+        Rectangle {
+            height: note.preferred-height + 24 * Theme.dp;
+            border-radius: 12 * Theme.dp;
+            background: Theme.field;
+            note := Text {
+                x: 12 * Theme.dp;
+                width: parent.width - 24 * Theme.dp;
+                text: Store.pkg.note;
+                color: Theme.text;
+                font-size: 14 * Theme.dp;
+                wrap: word-wrap;
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-right: 16 * Theme.dp;
+        padding-top: 16 * Theme.dp;
+        spacing: 10 * Theme.dp;
+        Button {
+            text: @tr("Cancel");
+            primary: false;
+            clicked => {
+                root.close();
+            }
+        }
+        Button {
+            horizontal-stretch: 1;
+            text: @tr("Continue");
+            clicked => {
+                root.open = false;
+                Store.confirm();
+            }
+        }
+    }
+}
+
+component FilterSheet inherits Sheet {
+    title: @tr("Filter");
+    title-start: true;
+    title-large: true;
+    RadioRow {
+        title: @tr("All apps");
+        on: Store.filter-only == 0;
+        picked => {
+            Store.filter-only = 0;
+            Store.filter-reset();
+        }
+    }
+    RadioRow {
+        title: @tr("NeoSymbian only");
+        text: @tr("Native, built for this phone");
+        on: Store.filter-only == 1;
+        picked => {
+            Store.filter-only = 1;
+            Store.filter-reset();
+        }
+    }
+    RadioRow {
+        title: @tr("Classic S60 only");
+        text: @tr("Run in Classic apps");
+        on: Store.filter-only == 2;
+        picked => {
+            Store.filter-only = 2;
+            Store.filter-reset();
+        }
+    }
+    Caps {
+        text: @tr("Rating");
+    }
+    HorizontalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-top: 6 * Theme.dp;
+        spacing: 8 * Theme.dp;
+        alignment: start;
+        for r[i] in [@tr("Any"), "3★ +", "4★ +", "4.5★ +"]: Chip {
+            text: r;
+            on: Store.filter-rating == i;
+            toggled => {
+                Store.filter-rating = i;
+                Store.filter-reset();
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-right: 16 * Theme.dp;
+        padding-top: 20 * Theme.dp;
+        spacing: 10 * Theme.dp;
+        Button {
+            text: @tr("Reset");
+            primary: false;
+            clicked => {
+                Store.filter-only = 0;
+                Store.filter-rating = 0;
+                Store.filter-reset();
+            }
+        }
+        Button {
+            horizontal-stretch: 1;
+            text: Store.filter-show;
+            clicked => {
+                root.open = false;
+                Store.filter-apply();
+            }
+        }
+    }
+}
+
+export component StoreApp inherits Window {
+    // the keyboard's height while it is up (the app sets it from AppEvent::Keyboard)
+    in property <length> kb-h;
+    background: Theme.bg;
+    default-font-family: "NeoSans";
+
+    property <bool> tabs: Store.page == 0;
+    property <[Tab]> footer-tabs: [
+        { icon: @image-url("icons/sparkle.svg"), label: @tr("Discover") },
+        { icon: @image-url("@neoui/icons/sys/apps.svg"), label: @tr("Apps") },
+        { icon: @image-url("icons/gamepad.svg"), label: @tr("Games") },
+        { icon: @image-url("icons/update.svg"), label: @tr("Updates"), badge: Store.updates.length },
+    ];
+    property <string> tab-title: Store.tab == 0 ? "NeoStore" : Store.tab == 1 ? @tr("Apps") : Store.tab == 2 ? @tr("Games") : @tr("Updates");
+
+    VerticalLayout {
+        if root.tabs: Header {
+            title: root.tab-title;
+            search: false;
+            actions: Store.tab == 3 ? [{ icon: Glyphs.refresh, label: @tr("Check for updates") }] : [{ icon: Glyphs.search, label: @tr("Search") }];
+            menu: Menus.root;
+            action(i) => {
+                if Store.tab == 3 {
+                    Store.refresh();
+                } else {
+                    Store.search();
+                }
+            }
+            menu-picked(i) => {
+                Store.menu-picked(i);
+            }
+        }
+        if Store.page == Pages.search: SearchInput {
+            text <=> Store.query;
+            back => {
+                Store.back();
+            }
+            edited(t) => {
+                Store.searched(t);
+            }
+        }
+        if !root.tabs && Store.page != Pages.search: Header {
+            has-back: true;
+            title: Store.page == Pages.library ? @tr("Installed apps") : Store.page == Pages.settings ? @tr("Settings") : Store.page == Pages.app ? "" : Store.title;
+            alt: Store.page == Pages.sideload;
+            search: false;
+            actions: Store.page == Pages.category ? [{ icon: Glyphs.filter, label: @tr("Filter") }] : Store.page == Pages.library ? [{ icon: Glyphs.sort, label: @tr("Sort") }] : Store.page == Pages.app ? [{ icon: Glyphs.share, label: @tr("Share") }] : [];
+            menu: Store.page == Pages.app && (Store.action == 3 || Store.action == 5) ? [@tr("About this app"), @tr("Uninstall")] : Store.page == Pages.app ? [@tr("About this app")] : Store.page == Pages.sideload ? [@tr("About this app")] : [];
+            menu-destructive: Store.page == Pages.app ? 1 : -1;
+            back => {
+                Store.back();
+            }
+            action(i) => {
+                if Store.page == Pages.category {
+                    Store.filter();
+                } else if Store.page == Pages.app {
+                    Store.share();
+                }
+            }
+            menu-picked(i) => {
+                if i == 0 {
+                    Store.show-about();
+                } else {
+                    Store.uninstall();
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            if root.tabs && Store.tab == 0 && Store.discover-state == 0: DiscoverPage { }
+            if root.tabs && Store.tab == 0 && Store.discover-state == 1: LoadingPage { }
+            if root.tabs && Store.tab == 0 && Store.discover-state == 2: OfflinePage { }
+            if root.tabs && (Store.tab == 1 || Store.tab == 2): ListPage { }
+            if root.tabs && Store.tab == 3 && Store.updates.length + Store.current.length > 0: UpdatesPage { }
+            if root.tabs && Store.tab == 3 && Store.updates.length + Store.current.length == 0: UpToDate { }
+            if Store.page == Pages.category: ListPage {
+                chips: false;
+                sort-line: false;
+                note: Store.list-note;
+            }
+            if Store.page == Pages.search: SearchPage { }
+            if Store.page == Pages.app: AppPage { }
+            if Store.page == Pages.screens: ScreensPage { }
+            if Store.page == Pages.about: AboutPage { }
+            if Store.page == Pages.library: LibraryPage { }
+            if Store.page == Pages.settings: SettingsPage { }
+            if Store.page == Pages.sideload: SideloadPage { }
+        }
+        if root.tabs: Footer {
+            tabs: root.footer-tabs;
+            current: Store.tab;
+            picked(i) => {
+                Store.tab = i;
+                Store.tab-picked(i);
+            }
+        }
+    }
+
+    StoreGlyphs { }
+
+    // the sheets: last, full size
+    FilterSheet {
+        open <=> Store.filter-open;
+    }
+    ConsentSheet {
+        open <=> Store.consent-open;
+    }
+    OptionsSheet {
+        title: @tr("{} setup", Store.pkg.name);
+        open <=> Store.options-open;
+    }
+}

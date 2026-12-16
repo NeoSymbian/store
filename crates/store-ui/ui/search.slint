@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The search page's header (store-search): ← · the field · ✕ (clears the query).
+import { Theme, HeaderButton, SearchField } from "@neoui/kit.slint";
+
+export component SearchInput inherits Rectangle {
+    in-out property <string> text;
+    callback back();
+    callback edited(string);
+    height: Theme.header-h;
+    background: Theme.bg;
+    changed text => {
+        root.edited(self.text);
+    }
+    HorizontalLayout {
+        padding-left: 4 * Theme.dp;
+        padding-right: 4 * Theme.dp;
+        HeaderButton {
+            icon: @image-url("@neoui/icons/sys/back.svg");
+            label: @tr("Back");
+            tint: Theme.text;
+            clicked => {
+                root.back();
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            SearchField {
+                height: Theme.search-h;
+                placeholder: @tr("Search apps and games");
+                text <=> root.text;
+            }
+        }
+        HeaderButton {
+            icon: @image-url("@neoui/icons/sys/close.svg");
+            label: @tr("Clear");
+            clicked => {
+                root.text = "";
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - self.height;
+        height: max(1px, Theme.dp / 2);
+        background: Theme.header-hairline;
+    }
+}
