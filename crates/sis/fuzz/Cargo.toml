@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# cargo fuzz run parse (nightly); its own workspace, outside the host one.
+[package]
+name = "sis-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+sis = { path = ".." }
+
+[[bin]]
+name = "parse"
+path = "fuzz_targets/parse.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

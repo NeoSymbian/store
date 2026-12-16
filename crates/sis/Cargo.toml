@@ -8,3 +8,5 @@ license.workspace = true
 publish = false
 
 [dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+sha1 = { version = "0.10", default-features = false }
