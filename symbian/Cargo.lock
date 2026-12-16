@@ -3980,6 +3980,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sisreg"
+version = "0.1.0"
+dependencies = [
+ "e32",
+ "inst-core",
+]
+
+[[package]]
 name = "skia-bindings"
 version = "0.153.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

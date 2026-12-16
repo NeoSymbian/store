@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# NEOINST.EXE, INSTCLI.EXE and NEOSTORE.EXE (later SISREGSRV.EXE): built only for targets/armv8a-neosymbian-eabi.json
-# with a pinned nightly (build-std), like neoui/symbian. The pins must match neoui's: one e32 (it defines the global
+# NEOINST.EXE, INSTCLI.EXE, SISREG.EXE and NEOSTORE.EXE: built only for targets/armv8a-neosymbian-eabi.json with a
+# pinned nightly (build-std), like neoui/symbian. The pins must match neoui's: one e32 (it defines the global
 # allocator) and one Slint per EXE across the ROM. NEOSTORE (`store/`) links Slint, so it is GPL-3.0-only; the rest
 # stays Apache-2.0.
 [workspace]
 resolver = "3"
-members = ["inst", "client", "instcli", "store"]
+members = ["inst", "client", "instcli", "sisreg", "store"]
 
 [workspace.dependencies]
 e32 = { git = "https://github.com/NeoSymbian/e32-rs", rev = "f808b4399cb91724821bf89aad43eb31aa3b8111", features = ["critical-section"] }

@@ -213,6 +213,7 @@ fn stage(
         files,
         runs: plan.uninstall_runs.clone(),
         nulls: plan.nulls.clone(),
+        approval: plan.approval.clone(),
     };
     if let Some(o) = &plan.old {
         let lower = |v: &[String]| {
@@ -243,6 +244,7 @@ fn stage(
             rec.caps |= o.caps;
             if m.install == Install::Patch {
                 (rec.name, rec.version, rec.store) = (o.name.clone(), o.version, o.store);
+                rec.approval.clone_from(&o.approval);
             }
         }
     }
@@ -459,6 +461,24 @@ mod tests {
                 ),
             ],
         )
+    }
+
+    #[test]
+    fn store_install_keeps_the_approval() {
+        let mut fs = MemFs::new();
+        let a = crate::Approval {
+            release_id: 1,
+            app_id: "a".into(),
+            uid: UID,
+            system_caps: 0,
+            record: r#"{"payload":"eyJ9","signature":"AA=="}"#.into(),
+        };
+        let mut p = v2();
+        let pl = plan(&mut p, &mut fs, b'C', USER_CAPS, Some(&a), false).unwrap();
+        let r = apply(&pl, &mut p, &mut fs, &mut |_, _| {}).unwrap();
+        assert!(r.store);
+        let back = crate::read_record(&mut fs, UID).unwrap();
+        assert_eq!(back.approval.as_deref(), Some(a.record.as_str()));
     }
 
     #[test]
