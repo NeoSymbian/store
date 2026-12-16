@@ -119,6 +119,7 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 	result.Submission = id
 	release.Channel = channel
 	release.Input = catalog.ReleaseInput{Source: "neo publish (signed upload)", Licence: licence}
+	release.Proof = []byte{} // NS12 proofs are for SIS; the column is NOT NULL
 	if release.Input.Licence == "" {
 		release.Input.Licence = "see the listing"
 	}
