@@ -5,6 +5,7 @@ package api
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,7 +15,69 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 )
+
+// signedIndex is one rendered index: the exact body, its signature, its ETag and the gzip encoding.
+type signedIndex struct {
+	generation int64
+	body, gzip []byte
+	signature  string
+	tag        string
+}
+
+// indexCache keeps the signed index per (abi, device) until the catalogue generation changes, so a request (or the
+// readiness probe) no longer queries, marshals, compresses and signs the whole catalogue each time.
+type indexCache struct {
+	mu      sync.Mutex
+	entries map[string]*signedIndex
+}
+
+const maxIndexVariants = 64
+
+func (s *server) signedIndex(ctx context.Context, abi, device string) (*signedIndex, error) {
+	// Read the generation first: the body read after it is at least that new.
+	generation, err := s.repo.Generation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	key := abi + "\x00" + device
+	s.indexes.mu.Lock()
+	cached := s.indexes.entries[key]
+	s.indexes.mu.Unlock()
+	if cached != nil && cached.generation == generation {
+		return cached, nil
+	}
+	apps, err := s.repo.Index(ctx, abi, device)
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(array(apps))
+	if err != nil {
+		return nil, err
+	}
+	if len(s.signing) != ed25519.PrivateKeySize {
+		return nil, errors.New("invalid index signing key")
+	}
+	digest := sha256.Sum256(body)
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	// Writes to the in-memory buffer cannot return an I/O error.
+	_, _ = writer.Write(body)
+	_ = writer.Close()
+	entry := &signedIndex{
+		generation: generation, body: body, gzip: compressed.Bytes(),
+		signature: base64.StdEncoding.EncodeToString(ed25519.Sign(s.signing, body)),
+		tag:       `"` + hex.EncodeToString(digest[:]) + `"`,
+	}
+	s.indexes.mu.Lock()
+	if s.indexes.entries == nil || len(s.indexes.entries) >= maxIndexVariants {
+		s.indexes.entries = map[string]*signedIndex{}
+	}
+	s.indexes.entries[key] = entry
+	s.indexes.mu.Unlock()
+	return entry, nil
+}
 
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Vary", "Accept-Encoding")
@@ -23,39 +86,29 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotAcceptable, "no supported content encoding")
 		return
 	}
-	apps, err := s.repo.Index(r.Context())
-	if err != nil {
-		writeFailure(w, err)
+	query := r.URL.Query()
+	abi, device, ok := target(query.Get("abi"), query.Get("device"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "abi must be a known ABI and device a code name")
 		return
 	}
-	body, err := json.Marshal(array(apps))
+	index, err := s.signedIndex(r.Context(), abi, device)
 	if err != nil {
 		writeFailure(w, err)
-		return
-	}
-	if len(s.signing) != ed25519.PrivateKeySize {
-		writeFailure(w, errors.New("invalid index signing key"))
 		return
 	}
 
-	signature := ed25519.Sign(s.signing, body)
-	digest := sha256.Sum256(body)
-	tag := `"` + hex.EncodeToString(digest[:]) + `"`
-	w.Header().Set("ETag", "W/"+tag)
-	w.Header().Set("X-Neo-Sig", base64.StdEncoding.EncodeToString(signature))
+	w.Header().Set("ETag", "W/"+index.tag)
+	w.Header().Set("X-Neo-Sig", index.signature)
 	w.Header().Set("Cache-Control", "no-cache")
-	if matchingETag(strings.Join(r.Header.Values("If-None-Match"), ","), tag) {
+	if matchingETag(strings.Join(r.Header.Values("If-None-Match"), ","), index.tag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 
+	body := index.body
 	if encoding == "gzip" {
-		var compressed bytes.Buffer
-		writer := gzip.NewWriter(&compressed)
-		// Writes to the in-memory buffer cannot return an I/O error.
-		_, _ = writer.Write(body)
-		_ = writer.Close()
-		body = compressed.Bytes()
+		body = index.gzip
 		w.Header().Set("Content-Encoding", "gzip")
 	}
 	w.Header().Set("Content-Type", "application/json")

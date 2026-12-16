@@ -4,8 +4,9 @@ The server publishes metadata and optional artwork for NeoSymbian and classic
 S60 listings. The three local fixtures are fictional. The operator CLI can
 publish classic SIS v2 releases, and the public API serves their signed
 approval records and downloads. The optional web routes provide the public
-catalogue and the GitHub-authenticated publishing console. Update checks and
-ratings belong to later phases.
+catalogue and the GitHub-authenticated publishing console. Developers publish
+signed NeoSymbian `.npk` packages from the console with registered keys and
+store-assigned UIDs. Phones check for updates and post signed ratings.
 
 ## Atlas production
 
@@ -42,6 +43,7 @@ API remains available when the web features are disabled.
 | `STORE_GITHUB_OWNER_ID` | Sole admin's numeric GitHub user ID. On Atlas use `16066667` (`VachaganGrigoryan`). |
 | `STORE_WEB_EDGE_SECRET` | Random origin authentication value shared by Cloudflare and the console. |
 | `STORE_WEB_TLS_CERT`, `STORE_WEB_TLS_KEY` | Optional certificate and key paths for a direct TLS development server. |
+| `STORE_TRUST_CF_IP=true` | Rate-limit by Cloudflare's `CF-Connecting-IP`. Set it only where every request comes through the tunnel (Atlas: the API listens on loopback). |
 
 Register the OAuth app with the callback
 `https://store.neosymbian.org/console/auth/github/callback`. Store its config
@@ -182,33 +184,50 @@ index and approval below, then resume a ranged download with `If-Range` and
 the strong ETag from `HEAD /dl/{sha256}`. Reassemble the ranges and compare
 size and SHA-256 with the original SIS.
 
-## Read API
+## Phone API
 
 | Request | Response |
 | --- | --- |
-| `GET /v1/index` | JSON array of listing summaries in ID order. |
-| `GET /v1/apps/{id}` | Summary and detail, including `developer`, `texts` keyed by locale, `licence`, `source_url`, `banner` and ordered `screenshots`. |
+| `GET /v1/index?abi=&device=` | JSON array of listing summaries in ID order, signed (`X-Neo-Sig`). `abi` defaults to `e32-aarch32`, `device` (a code name such as `bonito`) to any device. |
+| `GET /v1/apps/{id}` | Summary and detail, including `developer`, `texts` keyed by locale, `licence`, `source_url`, `banner`, ordered `screenshots`, every approved `releases` entry, `rating_histogram` (one to five stars) and up to three `top_reviews`. |
+| `GET /v1/apps/{id}/reviews?sort=new\|high\|low&cursor=` | `{reviews, next}`: 20 visible reviews with text per page. Pass `next` back as `cursor`; it is empty on the last page. |
+| `POST /v1/apps/{id}/rating` | A device rating, see [Ratings](#ratings). `204`, `409` for a replay, `400` for a bad signature or field. |
+| `POST /v1/apps/{id}/reviews/{key}/report` | A device's report on the review by device key `{key}` (64 hex digits). `204`. |
+| `POST /v1/updates` | Body `{abi, device, installed: [{uid, code}]}` with at most 500 pairs. Returns the newest approved release with a greater code for each installed UID, as release objects with `id` (the listing). |
 | `GET /v1/featured` | Object with ordered `banners` and `collections`, including summaries in each collection. |
 | `GET /v1/categories` | JSON array of categories in slug order. |
 | `GET /v1/search?q=…` | Up to 50 listing summaries ranked by full-text relevance, breaking ties by ID. |
 | `GET /img/{sha256}?w=192&fmt=png` | A resized image from a published listing or banner. |
 | `GET /dl/{sha256}`, `HEAD /dl/{sha256}` | Original bytes of an approved package on a listed app. Supports single byte ranges and a strong SHA-256 ETag. |
+| `GET /healthz` | `200` while the database answers; the readiness probe. |
 
 The summary includes `id`, `name`, `summary`, `kind`, `platform`,
-`category` and `icon`. `uid`, `version`, `code`, `size` and package
-`sha256` identify the latest approved release, or are null for metadata-only
-listings. Detail lists approved releases newest first. Each release has a
-`download` path and an `approval` object. Decode its `payload` and
-`signature` using standard padded base64 and verify Ed25519 over
-`neostore-sis-approval-v1` + one NUL byte + the exact decoded payload.
-After checking the signature, compare the signed UID and digest against the
-package. Legacy signer information is not a grant of system capabilities.
+`category` and `icon`. `uid`, `version`, `code`, `size`, package
+`sha256`, `abi` and `format` identify the newest approved release the
+requested ABI and device can run, or are null. `key` is a NeoSymbian app's
+neoui key. `rating` is the mean of visible ratings (null without any) and
+`rating_count` their number. Detail lists approved releases per ABI, newest
+first. Each release has `abi`, `devices` (empty means every device),
+`caps`, `approved_system_caps`, a `download` path and an `approval` object.
+Decode its `payload` and `signature` using standard padded base64 and verify
+Ed25519 over `neostore-sis-approval-v1` + one NUL byte + the exact decoded
+payload. The same detached record approves SIS and `.npk` releases; its
+`format` says which. After checking the signature, compare the signed UID and
+digest against the package. Grant only the system capabilities in
+`approved_system_caps`. Legacy signer information is not a grant.
+
+POST bodies are JSON objects with no unknown fields, at most 8 KiB (64 KiB
+for updates). Each client address may send a burst of 30 POSTs, then one
+every two seconds. Each device key may send a burst of 5 ratings or reports,
+then one a minute. Beyond that the server answers `429`.
 
 Verify the index's `X-Neo-Sig` using the store public key. Decode the header as
 standard padded base64 and verify the Ed25519 signature against the exact JSON
 response bytes after HTTP gzip decompression, before parsing. Keep the same
 bytes for offline use. The weak ETag identifies those bytes and is shared by
 gzip and uncompressed responses. Send it in `If-None-Match` to revalidate.
+The server keeps each signed index until the catalogue, a release or a rating
+changes.
 
 Image references contain the lowercase SHA-256 of the original media. Icons
 and banners give the digest directly. Screenshot entries also carry dimensions,
@@ -216,6 +235,77 @@ MIME type and size. Omit `w` to use the source width, or specify an output width
 from 1 to 4096 subject to the pixel limit. `fmt` defaults to `png`. Use
 `fmt=argb` for row-major, straight-alpha A, R, G, B bytes. Read
 `X-Neo-Width` and `X-Neo-Height` to get the output dimensions.
+
+### Ratings
+
+A phone makes an Ed25519 device key on first run. A rating is
+`{stars, text, version, ts, pubkey, sig}`:
+- `stars` is 1 to 5;
+- `text` holds at most 2000 bytes of UTF-8 without NUL, and may be empty;
+- `version` is the installed version;
+- `ts` is Unix seconds, within ten minutes of the server clock;
+- `pubkey` and `sig` are standard base64.
+
+`sig` is Ed25519 over these bytes:
+
+```
+"neostore-rating-v1" 0x00 app-id 0x00 stars 0x00 version 0x00 ts 0x00 text
+```
+
+`stars` and `ts` are written in decimal. A device has one rating per app. A
+later `ts` replaces it, and an equal or earlier one is a replay (`409`). A
+review the admin hid stays hidden when its device posts again. A report is
+`{reason, ts, pubkey, sig}` with a reason of at most 500 bytes. Its `sig`
+covers these bytes:
+
+```
+"neostore-report-v1" 0x00 app-id 0x00 reviewed-key-hex 0x00 ts 0x00 reason
+```
+
+## NeoSymbian packages (.npk)
+
+The phone's package format is described in docs `apps/store.md`. The server
+checks every rule it can before review:
+- `manifest.toml` is the first entry and is stored uncompressed. Its format
+  is `1` and its `[package]` is complete, `abi` included;
+- the package is at most 64 MiB, unpacks to at most 256 MiB and holds no
+  unsafe or duplicate names;
+- every entry is listed with its sha256;
+- each `[[exe]]` agrees with its E32 header on uid3, SID, VID and
+  capabilities;
+- targets stay inside `\sys\bin`, `\resource\apps\<key>\` and
+  `\private\<sid>\`;
+- the package UID and every UID3 and SID come from the store's block,
+  `0xE1000000`–`0xE1FFFFFF`.
+
+`META/SIGNATURE` is 96 bytes: the developer's Ed25519 public key, then the
+signature over these bytes:
+
+```
+"neostore-npk-v1" 0x00 sha256(manifest.toml) { name 0x00 sha256(entry) }
+```
+
+The braces repeat for every other entry except `META/*`, sorted by name
+bytes, with raw 32-byte digests. The key must be registered and active for
+the uploading developer. That developer must hold the package UID and every
+UID3 and SID. The manifest `code` must rise within each ABI. Approval signs
+the detached record above and grants the system capabilities the reviewer
+ticks.
+
+Developers manage keys and UID blocks under `/console/keys`. Operators can do
+the same from the CLI:
+
+```sh
+neostore admin dev-key add --github-id ID --pubkey HEX_OR_BASE64 --label "Build machine"
+neostore admin dev-key revoke --pubkey HEX_OR_BASE64
+neostore admin uid-range --github-id ID [--another]
+```
+
+`neostore admin import` also accepts an `.npk` `release.package` on a `neo`
+listing, signed by a registered key.
+
+The admin's queue links to `/console/reports`. That page lists reported and
+hidden reviews, and the admin can hide or show each one there.
 
 ## Checks
 

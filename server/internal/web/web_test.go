@@ -130,7 +130,7 @@ func TestConsoleViewsRenderPrivateFieldsAndReviewDiff(t *testing.T) {
 		{"dashboard", dashboardPage{Submissions: []db.Submission{item}}, "/console/submissions/3"},
 		{"editor", editorPage{Submission: item, Artwork: artwork(item)}, "Screenshot 8"},
 		{"release", item, "private &lt;clearance&gt;"},
-		{"queue", []db.Submission{item}, "· SIS release"},
+		{"queue", []db.Submission{item}, "· Package release"},
 		{"review", describeReview(item, true), "Example package"},
 	} {
 		t.Run(entry.view, func(t *testing.T) {

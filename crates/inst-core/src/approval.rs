@@ -285,6 +285,21 @@ pub(crate) mod tests {
         .into_bytes()
     }
 
+    /// An `.npk` approval exactly as the Go server signs it (store server `catalog.SignApproval`, 2026-12-16): the
+    /// format is `npk` and the record carries `abi`, which this reader ignores.
+    #[test]
+    fn go_npk_approval_verifies() {
+        let payload = br#"{"release_id":31,"app_id":"npk-tasks","uid":3774873620,"vendor":"Test Vendor","version":"1.0.0","code":3,"format":"npk","abi":"e32-aarch32","sha256":"5d41402abc4b2a76b9719d911017c592ae2d6d1f5bd2c8c4e6a4b1e3e0c4f9a1","size":1234,"approved_system_caps":["ReadDeviceData"]}"#;
+        let sig = unhex::<64>("0aace768bb19b5121ebe01839a40b93bebe4afe8d58fbc2479ffdb31aa9eb73c6a28ff49c18bdd38e1db54fd1d8a815152071aa05fc826653a5d2dddd6e25a01").unwrap();
+        let sha = unhex::<32>("5d41402abc4b2a76b9719d911017c592ae2d6d1f5bd2c8c4e6a4b1e3e0c4f9a1")
+            .unwrap();
+        let a = verify_with(&[*key().pk], payload, &sig, 0xE100_0014, &sha).unwrap();
+        assert_eq!(
+            (a.release_id, a.app_id.as_str(), a.system_caps),
+            (31, "npk-tasks", 1 << 4)
+        );
+    }
+
     #[test]
     fn approval_verifies_and_checks_the_package() {
         let keys = [*key().pk];

@@ -24,7 +24,11 @@ import (
 )
 
 func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey) (http.Handler, error) {
-	phone := api.New(repo, images, signingKey)
+	trustCF, err := webEnabled("STORE_TRUST_CF_IP")
+	if err != nil {
+		return nil, err
+	}
+	phone := api.New(repo, images, signingKey, api.Options{TrustCFConnectingIP: trustCF})
 	public, err := webEnabled("STORE_WEB_ENABLED")
 	if err != nil {
 		return nil, err
@@ -166,4 +170,54 @@ func bindApp(ctx context.Context, args []string) error {
 	}
 	defer repo.Close()
 	return db.NewWorkflow(repo, nil, nil).BindApp(ctx, owner, *id, *slug)
+}
+
+// devKey registers or revokes a developer's .npk signing key from the operator CLI.
+func devKey(ctx context.Context, action string, args []string) error {
+	flags := flag.NewFlagSet("dev-key", flag.ContinueOnError)
+	id := flags.Int64("github-id", 0, "developer's numeric GitHub ID")
+	pubkey := flags.String("pubkey", "", "Ed25519 public key, 64 hex digits or base64")
+	label := flags.String("label", "", "label shown in the console")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	pub, err := db.ParsePublicKey(*pubkey)
+	if err != nil || flags.NArg() != 0 || (action == "add" && (*id <= 0 || *label == "")) ||
+		(action != "add" && action != "revoke") {
+		return errors.New("usage: neostore admin dev-key add --github-id ID --pubkey KEY --label TEXT | " +
+			"admin dev-key revoke --pubkey KEY")
+	}
+	repo, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer repo.Close()
+	if action == "revoke" {
+		return repo.RevokeKeyByPub(ctx, pub)
+	}
+	return repo.AddKey(ctx, *id, pub, *label)
+}
+
+// uidRange gives a developer their first UID block, or with --another one more, and prints it.
+func uidRange(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("uid-range", flag.ContinueOnError)
+	id := flags.Int64("github-id", 0, "developer's numeric GitHub ID")
+	another := flags.Bool("another", false, "reserve an additional block")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *id <= 0 || flags.NArg() != 0 {
+		return errors.New("usage: neostore admin uid-range --github-id ID [--another]")
+	}
+	repo, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer repo.Close()
+	block, err := repo.ReserveUIDs(ctx, *id, *another)
+	if err != nil {
+		return err
+	}
+	fmt.Println(block)
+	return nil
 }

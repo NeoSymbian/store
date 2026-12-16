@@ -60,28 +60,67 @@ func validateReview(ctx context.Context, tx pgx.Tx, item workflowRow) error {
 	}
 
 	if item.Release == nil && base.status != "listed" {
-		return fmt.Errorf("%w: first publication requires a valid SIS package", ErrReviewInvalid)
+		return fmt.Errorf("%w: first publication requires a valid package", ErrReviewInvalid)
 	}
 	if item.Release != nil {
-		if base.uid != nil && (*base.uid != item.Release.UID || *base.vendor != item.Release.Vendor) {
-			return fmt.Errorf("%w: the SIS must keep the app UID and vendor", ErrReviewInvalid)
+		release := item.Release
+		if base.uid != nil && (*base.uid != release.UID || *base.vendor != release.Vendor) {
+			return fmt.Errorf("%w: the package must keep the app UID and vendor", ErrReviewInvalid)
 		}
-		if base.hasRelease && slices.Compare(item.Release.Version[:], base.version[:]) <= 0 {
-			return fmt.Errorf("%w: the SIS version must increase", ErrReviewConflict)
+		if base.revision != "" && base.platform != listing.Platform {
+			return fmt.Errorf("%w: the package format must match the listing's platform", ErrReviewInvalid)
+		}
+		abi := release.ABI
+		if abi == "" {
+			abi = catalog.DefaultABI
+		}
+		var last [3]uint32
+		var lastCode uint64
+		err := tx.QueryRow(ctx, `SELECT major, minor, build, code FROM releases WHERE app_id = $1 AND abi = $2
+			ORDER BY code DESC LIMIT 1`, item.Slug, abi).Scan(&last[0], &last[1], &last[2], &lastCode)
+		switch {
+		case err == nil:
+			if slices.Compare(release.Version[:], last[:]) <= 0 {
+				return fmt.Errorf("%w: the package version must increase", ErrReviewConflict)
+			}
+			if release.Format == "npk" && release.Code <= lastCode {
+				return fmt.Errorf("%w: the manifest code must be greater than %d", ErrReviewConflict, lastCode)
+			}
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
 		}
 		var uidTaken bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM apps WHERE package_uid = $1 AND id <> $2)",
-			item.Release.UID, item.Slug).Scan(&uidTaken); err != nil {
+			release.UID, item.Slug).Scan(&uidTaken); err != nil {
 			return err
 		}
 		if uidTaken {
-			return fmt.Errorf("%w: the SIS UID belongs to another listing", ErrReviewConflict)
+			return fmt.Errorf("%w: the package UID belongs to another listing", ErrReviewConflict)
+		}
+		if release.Format == "npk" {
+			_, owner, err := npkSigner(ctx, tx, *release)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrReviewInvalid, err)
+			}
+			if owner != item.OwnerID {
+				return fmt.Errorf("%w: the package is signed by another developer's key", ErrReviewInvalid)
+			}
+			var keyTaken bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM apps WHERE app_key = $1 AND id <> $2)",
+				release.Key, item.Slug).Scan(&keyTaken); err != nil {
+				return err
+			}
+			if keyTaken {
+				return fmt.Errorf("%w: the app key belongs to another listing", ErrReviewConflict)
+			}
 		}
 	}
 	return verifyAttachments(ctx, tx, item)
 }
 
-func (w *Workflow) Decide(ctx context.Context, adminID int64, adminLogin string, id int64, decision, note string) error {
+// Decide records the admin's decision. On approval, systemCaps are the requested system capabilities the admin grants
+// (NS07); others are ignored.
+func (w *Workflow) Decide(ctx context.Context, adminID int64, adminLogin string, id int64, decision, note string, systemCaps []string) error {
 	note = strings.TrimSpace(note)
 	if adminID <= 0 || strings.TrimSpace(adminLogin) == "" || len(adminLogin) > 100 ||
 		len(note) > 8192 || strings.ContainsRune(note, 0) {
@@ -121,6 +160,9 @@ func (w *Workflow) Decide(ctx context.Context, adminID int64, adminLogin string,
 		if status == "approved" {
 			if err := validateReview(ctx, tx, item); err != nil {
 				return err
+			}
+			if item.Release != nil {
+				item.Release.ApprovedSystemCaps = systemCaps
 			}
 			if err := w.publish(ctx, tx, item, adminLogin); err != nil {
 				return err

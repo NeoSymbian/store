@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package api
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/NeoSymbian/store/server/internal/catalog"
+	"github.com/NeoSymbian/store/server/internal/npk"
+)
+
+const (
+	maxPostBody    = 8 << 10
+	maxUpdatesBody = 64 << 10
+	maxInstalled   = 500
+	maxReviewText  = 2000
+	clockSkew      = 10 * time.Minute
+)
+
+var (
+	devicePattern  = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
+	versionPattern = regexp.MustCompile(`^[0-9]{1,5}(\.[0-9]{1,5}){0,2}$`)
+)
+
+func (s *server) health(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	if err := s.repo.Ping(ctx); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeResult(w, map[string]string{"status": "ok"}, nil)
+}
+
+// target reads ?abi= and ?device= (index) or the same fields of a body: abi defaults to today's ABI, device to any.
+func target(abi, device string) (string, string, bool) {
+	if abi == "" {
+		abi = catalog.DefaultABI
+	}
+	return abi, device, slices.Contains(npk.ABIs, abi) && (device == "" || devicePattern.MatchString(device))
+}
+
+func (s *server) reviews(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-cache")
+	q := r.URL.Query()
+	if len(q.Get("cursor")) > 256 {
+		writeError(w, http.StatusBadRequest, catalog.ErrBadCursor.Error())
+		return
+	}
+	page, err := s.repo.Reviews(r.Context(), r.PathValue("id"), q.Get("sort"), q.Get("cursor"))
+	writeResult(w, page, err)
+}
+
+type ratingBody struct {
+	Stars   int    `json:"stars"`
+	Text    string `json:"text"`
+	Version string `json:"version"`
+	TS      int64  `json:"ts"`
+	PubKey  string `json:"pubkey"`
+	Sig     string `json:"sig"`
+}
+
+func (s *server) rate(w http.ResponseWriter, r *http.Request) {
+	var body ratingBody
+	if !s.decode(w, r, maxPostBody, &body) {
+		return
+	}
+	pub, sig, ok := keyAndSig(body.PubKey, body.Sig)
+	text := body.Text
+	switch {
+	case !ok:
+		writeError(w, http.StatusBadRequest, "pubkey and sig must be base64 Ed25519 values")
+		return
+	case body.Stars < 1 || body.Stars > 5:
+		writeError(w, http.StatusBadRequest, "stars must be 1 to 5")
+		return
+	case !versionPattern.MatchString(body.Version):
+		writeError(w, http.StatusBadRequest, "version must be the installed major.minor.build")
+		return
+	case len(text) > maxReviewText || !utf8.ValidString(text) || strings.ContainsRune(text, 0):
+		writeError(w, http.StatusBadRequest, "text must be UTF-8 without NUL, at most 2000 bytes")
+		return
+	case !s.fresh(body.TS):
+		writeError(w, http.StatusBadRequest, "ts must be the device's Unix time in seconds, within 10 minutes")
+		return
+	}
+	rating := catalog.Rating{AppID: r.PathValue("id"), Stars: body.Stars, Text: body.Text, Version: body.Version,
+		TS: body.TS, PubKey: pub, Sig: sig}
+	// The text is stored exactly as signed, so the stored signature still verifies.
+	if !ed25519.Verify(pub, catalog.RatingMessage(rating), sig) {
+		writeError(w, http.StatusBadRequest, "signature does not verify")
+		return
+	}
+	if !s.limits.allow("rate-key:"+hex.EncodeToString(pub), keyBurst, keyRefill) {
+		tooMany(w)
+		return
+	}
+	err := s.repo.Rate(r.Context(), rating)
+	if err == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeFailure(w, err)
+}
+
+type reportBody struct {
+	Reason string `json:"reason"`
+	TS     int64  `json:"ts"`
+	PubKey string `json:"pubkey"`
+	Sig    string `json:"sig"`
+}
+
+func (s *server) report(w http.ResponseWriter, r *http.Request) {
+	var body reportBody
+	if !s.decode(w, r, maxPostBody, &body) {
+		return
+	}
+	reviewedHex := strings.ToLower(r.PathValue("key"))
+	reviewed, err := hex.DecodeString(reviewedHex)
+	pub, sig, ok := keyAndSig(body.PubKey, body.Sig)
+	switch {
+	case err != nil || len(reviewed) != ed25519.PublicKeySize:
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	case !ok:
+		writeError(w, http.StatusBadRequest, "pubkey and sig must be base64 Ed25519 values")
+		return
+	case len(body.Reason) > 500 || !utf8.ValidString(body.Reason) || strings.ContainsRune(body.Reason, 0):
+		writeError(w, http.StatusBadRequest, "reason must be UTF-8 without NUL, at most 500 bytes")
+		return
+	case !s.fresh(body.TS):
+		writeError(w, http.StatusBadRequest, "ts must be the device's Unix time in seconds, within 10 minutes")
+		return
+	case !ed25519.Verify(pub, catalog.ReportMessage(r.PathValue("id"), reviewedHex, body.TS, body.Reason), sig):
+		writeError(w, http.StatusBadRequest, "signature does not verify")
+		return
+	}
+	if !s.limits.allow("report-key:"+hex.EncodeToString(pub), keyBurst, keyRefill) {
+		tooMany(w)
+		return
+	}
+	if err := s.repo.Report(r.Context(), r.PathValue("id"), reviewed, pub, strings.TrimSpace(body.Reason)); err != nil {
+		writeFailure(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type updatesBody struct {
+	ABI       string              `json:"abi"`
+	Device    string              `json:"device"`
+	Installed []catalog.Installed `json:"installed"`
+}
+
+func (s *server) updates(w http.ResponseWriter, r *http.Request) {
+	var body updatesBody
+	if !s.decode(w, r, maxUpdatesBody, &body) {
+		return
+	}
+	abi, device, ok := target(body.ABI, body.Device)
+	if !ok || len(body.Installed) > maxInstalled {
+		writeError(w, http.StatusBadRequest, "abi must be a known ABI, device a code name, and installed at most 500 pairs")
+		return
+	}
+	updates, err := s.repo.Updates(r.Context(), abi, device, body.Installed)
+	for i := range updates {
+		updates[i].Capabilities = array(updates[i].Capabilities)
+		updates[i].SystemCaps = array(updates[i].SystemCaps)
+		updates[i].Devices = array(updates[i].Devices)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeResult(w, array(updates), err)
+}
+
+// decode applies the per-address rate limit and reads one bounded JSON object with no unknown fields.
+func (s *server) decode(w http.ResponseWriter, r *http.Request, limit int64, into any) bool {
+	if !s.limits.allow("ip:"+s.clientIP(r), ipBurst, ipRefill) {
+		tooMany(w)
+		return false
+	}
+	if mediaType := r.Header.Get("Content-Type"); mediaType != "" && !strings.HasPrefix(mediaType, "application/json") {
+		writeError(w, http.StatusUnsupportedMediaType, "send application/json")
+		return false
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(into); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+		}
+		return false
+	}
+	if decoder.More() {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+func (s *server) fresh(ts int64) bool {
+	now := s.now()
+	t := time.Unix(ts, 0)
+	return t.After(now.Add(-clockSkew)) && t.Before(now.Add(clockSkew))
+}
+
+func keyAndSig(pubText, sigText string) (ed25519.PublicKey, []byte, bool) {
+	pub, err1 := base64.StdEncoding.DecodeString(pubText)
+	sig, err2 := base64.StdEncoding.DecodeString(sigText)
+	return pub, sig, err1 == nil && err2 == nil && len(pub) == ed25519.PublicKeySize && len(sig) == ed25519.SignatureSize
+}
+
+func tooMany(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "60")
+	writeError(w, http.StatusTooManyRequests, "too many requests")
+}

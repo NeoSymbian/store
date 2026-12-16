@@ -213,7 +213,7 @@ func (w *Workflow) BindApp(ctx context.Context, owner, githubID int64, slug stri
 			return fmt.Errorf("%w: the target GitHub account must sign in first", ErrReviewInvalid)
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO st2_app_owners (app_id, developer_id, github_id)
-			SELECT id, developer_id, $2 FROM apps WHERE id = $1 AND platform = 's60'
+			SELECT id, developer_id, $2 FROM apps WHERE id = $1 AND platform IN ('s60', 'neo')
 			ON CONFLICT (app_id) DO UPDATE SET developer_id = EXCLUDED.developer_id, github_id = EXCLUDED.github_id`, slug, githubID)
 		if err != nil {
 			return err
@@ -272,17 +272,16 @@ func insertDraft(ctx context.Context, tx pgx.Tx, owner int64, login, slug, base 
 }
 
 type catalogueBase struct {
-	revision, developer, status string
-	uid                         *uint32
-	vendor                      *string
-	version                     [3]uint32
-	caps                        []string
-	hasRelease                  bool
+	revision, developer, status, platform string
+	uid                                   *uint32
+	vendor                                *string
+	version                               [3]uint32
+	caps                                  []string
+	hasRelease                            bool
 }
 
 func currentWorkflowBase(ctx context.Context, tx pgx.Tx, slug string, owner int64) (catalogueBase, error) {
 	var b catalogueBase
-	var platform string
 	var githubID *int64
 	err := tx.QueryRow(ctx, `
 		SELECT encode(sha256(convert_to(jsonb_build_array(to_jsonb(a), d.name,
@@ -295,7 +294,7 @@ func currentWorkflowBase(ctx context.Context, tx pgx.Tx, slug string, owner int6
 		LEFT JOIN st2_app_owners o ON o.app_id = a.id AND o.developer_id = a.developer_id
 		LEFT JOIN LATERAL (SELECT code, sha256, major, minor, build, requested_caps FROM releases
 			WHERE app_id = a.id ORDER BY code DESC LIMIT 1) r ON true WHERE a.id = $1`, slug).
-		Scan(&b.revision, &b.developer, &b.status, &platform, &githubID, &b.uid, &b.vendor,
+		Scan(&b.revision, &b.developer, &b.status, &b.platform, &githubID, &b.uid, &b.vendor,
 			&b.version[0], &b.version[1], &b.version[2], &b.caps, &b.hasRelease)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return catalogueBase{}, nil
@@ -303,7 +302,7 @@ func currentWorkflowBase(ctx context.Context, tx pgx.Tx, slug string, owner int6
 	if err != nil {
 		return catalogueBase{}, err
 	}
-	if githubID == nil || *githubID != owner || platform != "s60" {
+	if githubID == nil || *githubID != owner {
 		return catalogueBase{}, ErrReviewNotFound
 	}
 	return b, nil
@@ -316,6 +315,7 @@ func loadListing(ctx context.Context, tx pgx.Tx, slug string, owner int64, base 
 		return p, nil
 	}
 	p.Listing.DeveloperID = base.developer
+	p.Listing.Platform = base.platform
 	if err := tx.QueryRow(ctx, "SELECT kind, category_id, licence, source_url FROM apps WHERE id = $1", slug).
 		Scan(&p.Listing.Kind, &p.Listing.Category, &p.Listing.Licence, &p.Listing.SourceURL); err != nil {
 		return reviewPayload{}, err
@@ -476,4 +476,32 @@ func setDecision(ctx context.Context, tx pgx.Tx, row workflowRow, actor int64, s
 		return err
 	}
 	return workflowAudit(ctx, tx, &row.ID, actor, row.Slug, status, note)
+}
+
+// The console reaches developer keys, UID blocks and review moderation through the workflow.
+
+func (w *Workflow) Keys(ctx context.Context, githubID int64) ([]DevKey, error) {
+	return w.db.Keys(ctx, githubID)
+}
+
+func (w *Workflow) AddKey(ctx context.Context, githubID int64, pub []byte, label string) error {
+	return w.db.AddKey(ctx, githubID, pub, label)
+}
+
+func (w *Workflow) RevokeKey(ctx context.Context, actor int64, admin bool, id int64) error {
+	return w.db.RevokeKey(ctx, actor, admin, id)
+}
+
+func (w *Workflow) ReserveUIDs(ctx context.Context, githubID int64, another bool) (UIDRange, error) {
+	return w.db.ReserveUIDs(ctx, githubID, another)
+}
+
+func (w *Workflow) UIDRanges(ctx context.Context, githubID int64) ([]UIDRange, error) {
+	return w.db.UIDRanges(ctx, githubID)
+}
+
+func (w *Workflow) Reports(ctx context.Context) ([]catalog.Report, error) { return w.db.Reports(ctx) }
+
+func (w *Workflow) SetRatingHidden(ctx context.Context, adminID int64, appID string, key []byte, hidden bool) error {
+	return w.db.SetRatingHidden(ctx, adminID, appID, key, hidden)
 }

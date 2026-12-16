@@ -46,7 +46,7 @@ func TestReviewConcurrentDecisionAndInterveningCLIImport(t *testing.T) {
 	results := make(chan error, 2)
 	for range 2 {
 		go func() {
-			results <- workflow.Decide(ctx, 200, "reviewer", first, "approve", "")
+			results <- workflow.Decide(ctx, 200, "reviewer", first, "approve", "", nil)
 		}()
 	}
 	a, b := <-results, <-results
@@ -62,10 +62,10 @@ func TestReviewConcurrentDecisionAndInterveningCLIImport(t *testing.T) {
 	stale := edit("Older revision")
 	manifest.Apps[0].Texts["en"] = catalog.Text{Name: "Intervening import"}
 	requireWorkflow(t, database.Import(ctx, manifest, nil))
-	if err := workflow.Decide(ctx, 200, "reviewer", stale, "approve", ""); !errors.Is(err, ErrReviewConflict) {
+	if err := workflow.Decide(ctx, 200, "reviewer", stale, "approve", "", nil); !errors.Is(err, ErrReviewConflict) {
 		t.Fatalf("intervening CLI import did not invalidate approval: %v", err)
 	}
-	requireWorkflow(t, workflow.Decide(ctx, 200, "reviewer", stale, "changes", "Refresh your listing"))
+	requireWorkflow(t, workflow.Decide(ctx, 200, "reviewer", stale, "changes", "Refresh your listing", nil))
 	if _, err := workflow.Revise(ctx, 100, stale); !errors.Is(err, ErrReviewConflict) {
 		t.Fatalf("stale resubmission should require a fresh draft: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestReviewConcurrentDecisionAndInterveningCLIImport(t *testing.T) {
 		t.Fatalf("expected one audited approval, got %d: %v", approvals, err)
 	}
 	request := edit("Changes requested")
-	requireWorkflow(t, workflow.Decide(ctx, 200, "reviewer", request, "changes", "Please update the title"))
+	requireWorkflow(t, workflow.Decide(ctx, 200, "reviewer", request, "changes", "Please update the title", nil))
 	revised, err := workflow.Revise(ctx, 100, request)
 	requireWorkflow(t, err)
 	if revised == request {
@@ -92,10 +92,10 @@ func TestReviewConcurrentDecisionAndInterveningCLIImport(t *testing.T) {
 	}
 	requireWorkflow(t, workflow.SaveListing(ctx, 100, revised, ListingEdit{Name: "Updated title", Kind: app.Kind, Category: app.Category}))
 	requireWorkflow(t, workflow.Submit(ctx, 100, revised))
-	if err := workflow.Decide(ctx, 100, "developer", revised, "approve", ""); !errors.Is(err, ErrReviewInvalid) {
+	if err := workflow.Decide(ctx, 100, "developer", revised, "approve", "", nil); !errors.Is(err, ErrReviewInvalid) {
 		t.Fatalf("self-approval succeeded without a note: %v", err)
 	}
-	requireWorkflow(t, workflow.Decide(ctx, 100, "developer", revised, "approve", "First-party update"))
+	requireWorkflow(t, workflow.Decide(ctx, 100, "developer", revised, "approve", "First-party update", nil))
 }
 
 func requireWorkflow(t *testing.T, err error) {

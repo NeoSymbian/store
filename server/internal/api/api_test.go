@@ -26,16 +26,53 @@ import (
 )
 
 type testRepo struct {
-	apps    []catalog.Summary
-	media   catalog.Media
-	pkg     catalog.PackageDownload
-	query   string
-	search  int
-	lookups int
+	generation  int64
+	abi, device string
+	ratings     []catalog.Rating
+	reports     int
+	installed   []catalog.Installed
+	apps        []catalog.Summary
+	media       catalog.Media
+	pkg         catalog.PackageDownload
+	query       string
+	search      int
+	lookups     int
 }
 
-func (r *testRepo) Index(context.Context) ([]catalog.Summary, error) {
+func (r *testRepo) Index(_ context.Context, abi, device string) ([]catalog.Summary, error) {
+	r.abi, r.device = abi, device
 	return r.apps, nil
+}
+
+func (r *testRepo) Generation(context.Context) (int64, error) { return r.generation, nil }
+
+func (r *testRepo) Ping(context.Context) error { return nil }
+
+func (r *testRepo) Rate(_ context.Context, rating catalog.Rating) error {
+	for _, old := range r.ratings {
+		if string(old.PubKey) == string(rating.PubKey) && old.TS >= rating.TS {
+			return catalog.ErrStale
+		}
+	}
+	r.ratings = append(r.ratings, rating)
+	return nil
+}
+
+func (r *testRepo) Report(context.Context, string, []byte, []byte, string) error {
+	r.reports++
+	return nil
+}
+
+func (r *testRepo) Reviews(_ context.Context, _, sort, _ string) (catalog.ReviewPage, error) {
+	if sort != "" && sort != "new" {
+		return catalog.ReviewPage{}, catalog.ErrBadCursor
+	}
+	return catalog.ReviewPage{Reviews: []catalog.Review{}}, nil
+}
+
+func (r *testRepo) Updates(_ context.Context, abi, device string, installed []catalog.Installed) ([]catalog.Update, error) {
+	r.abi, r.device, r.installed = abi, device, installed
+	return nil, nil
 }
 
 func (r *testRepo) Detail(_ context.Context, id string) (catalog.Detail, error) {
@@ -112,7 +149,7 @@ func TestIndexSignatureAndConditionalGzip(t *testing.T) {
 		apps: []catalog.Summary{{ID: "example", Name: "Example", Kind: "app", Platform: "s60"}},
 	}
 	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	handler := New(repo, nil, key)
+	handler := New(repo, nil, key, Options{})
 	plain := request(t, handler, "/v1/index", nil, http.StatusOK)
 	signature := plain.Header().Get("X-Neo-Sig")
 	etag := plain.Header().Get("ETag")
@@ -168,6 +205,9 @@ func TestIndexSignatureAndConditionalGzip(t *testing.T) {
 	request(t, handler, "/v1/index", map[string]string{"Accept-Encoding": "gzip;q=0, identity;q=0"}, http.StatusNotAcceptable)
 
 	repo.apps[0].Name = "Updated"
+	// The cache serves the same signed bytes until the catalogue generation changes.
+	request(t, handler, "/v1/index", map[string]string{"If-None-Match": etag}, http.StatusNotModified)
+	repo.generation++
 	edited := request(t, handler, "/v1/index", map[string]string{"If-None-Match": etag}, http.StatusOK)
 	if edited.Header().Get("ETag") == etag || edited.Header().Get("X-Neo-Sig") == signature {
 		t.Fatal("index edit did not invalidate ETag and signature")
@@ -176,7 +216,7 @@ func TestIndexSignatureAndConditionalGzip(t *testing.T) {
 
 func TestCatalogueResponses(t *testing.T) {
 	repo := &testRepo{apps: []catalog.Summary{{ID: "app", Name: "App"}}}
-	handler := New(repo, nil, nil)
+	handler := New(repo, nil, nil, Options{})
 	detail := request(t, handler, "/v1/apps/app", nil, http.StatusOK)
 	var result map[string]json.RawMessage
 	if err := json.Unmarshal(detail.Body.Bytes(), &result); err != nil {
@@ -229,7 +269,7 @@ func TestImageFormatsAndPublishedLookup(t *testing.T) {
 		SHA256: digest, MIME: "image/png", Size: int64(encoded.Len()), Width: 2, Height: 1,
 	}}
 	blobs := &testImages{body: encoded.Bytes()}
-	handler := New(repo, blobs, nil)
+	handler := New(repo, blobs, nil, Options{})
 	path := "/img/" + digest
 
 	raw := request(t, handler, path+"?fmt=argb", nil, http.StatusOK)

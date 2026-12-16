@@ -166,7 +166,7 @@ func stageRelease(ctx context.Context, root *os.Root, storage ImageStore, input 
 		return PreparedRelease{}, fmt.Errorf("package must be a regular file of at most %d bytes", sis.MaxPackage)
 	}
 	var prepared PreparedRelease
-	err = WithPreparedSIS(source, input.Package, func(release PreparedRelease, reader io.Reader) error {
+	err = WithPreparedPackage(source, input.Package, func(release PreparedRelease, reader io.Reader) error {
 		prepared = release
 		if err := storage.Put(ctx, release.Media(), reader); err != nil {
 			return fmt.Errorf("store package: %w", err)
@@ -181,14 +181,15 @@ func stageRelease(ctx context.Context, root *os.Root, storage ImageStore, input 
 	return prepared, nil
 }
 
-// WithPreparedSIS validates and hashes the original bounded stream. The
-// callback consumes the original bytes before the temporary file is removed.
-func WithPreparedSIS(source io.Reader, filename string, consume func(PreparedRelease, io.Reader) error) error {
+// WithPreparedPackage validates and hashes the original bounded stream of a
+// .sis, .sisx or .npk. The callback consumes the original bytes before the
+// temporary file is removed.
+func WithPreparedPackage(source io.Reader, filename string, consume func(PreparedRelease, io.Reader) error) error {
 	format := strings.ToLower(filepath.Ext(filename))
-	if format != ".sis" && format != ".sisx" {
-		return errors.New("release package must have a .sis or .sisx extension")
+	if format != ".sis" && format != ".sisx" && format != ".npk" {
+		return errors.New("release package must have a .sis, .sisx or .npk extension")
 	}
-	staged, err := os.CreateTemp("", "neostore-sis-*")
+	staged, err := os.CreateTemp("", "neostore-pkg-*")
 	if err != nil {
 		return fmt.Errorf("stage package: %w", err)
 	}
@@ -198,6 +199,14 @@ func WithPreparedSIS(source io.Reader, filename string, consume func(PreparedRel
 	size, err := io.Copy(io.MultiWriter(staged, hash), io.LimitReader(source, sis.MaxPackage+1))
 	if err != nil {
 		return fmt.Errorf("read package: %w", err)
+	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if format == ".npk" {
+		release, err := prepareNPK(staged, size, digest)
+		if err != nil {
+			return err
+		}
+		return consume(release, io.NewSectionReader(staged, 0, size))
 	}
 	pkg, err := sis.Read(staged, size)
 	if err != nil {
@@ -210,7 +219,6 @@ func WithPreparedSIS(source io.Reader, filename string, consume func(PreparedRel
 	if err != nil {
 		return err
 	}
-	digest := hex.EncodeToString(hash.Sum(nil))
 	return consume(PreparedRelease{
 		Format:       format[1:],
 		SHA256:       digest,
@@ -220,6 +228,8 @@ func WithPreparedSIS(source io.Reader, filename string, consume func(PreparedRel
 		Vendor:       pkg.Vendor,
 		Metadata:     metadata,
 		Capabilities: pkg.RequestedCapabilities,
+		ABI:          DefaultABI,
+		Devices:      []string{},
 	}, io.NewSectionReader(staged, 0, size))
 }
 
@@ -398,8 +408,9 @@ func (app *Listing) validate() error {
 		}
 	}
 	if app.Release != nil {
-		if app.Platform != "s60" {
-			return errors.New("classic releases require an s60 listing")
+		npkRelease := strings.EqualFold(filepath.Ext(app.Release.Package), ".npk")
+		if npkRelease != (app.Platform == "neo") {
+			return errors.New("an s60 listing takes a .sis or .sisx release and a neo listing an .npk")
 		}
 		if err := validateRelease(*app.Release); err != nil {
 			return err
@@ -413,8 +424,8 @@ func validateRelease(input ReleaseInput) error {
 		return errors.New("release package must be a relative path")
 	}
 	extension := strings.ToLower(filepath.Ext(input.Package))
-	if extension != ".sis" && extension != ".sisx" {
-		return errors.New("release package must have a .sis or .sisx extension")
+	if extension != ".sis" && extension != ".sisx" && extension != ".npk" {
+		return errors.New("release package must have a .sis, .sisx or .npk extension")
 	}
 	if !validLocalPath(input.LicenceProof) {
 		return errors.New("release licence_proof must be a relative path")

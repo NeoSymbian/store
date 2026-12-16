@@ -93,7 +93,7 @@ func TestCatalogueStack(t *testing.T) {
 	}
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	check(t, err)
-	server := httptest.NewServer(api.New(repo, blobs, privateKey))
+	server := httptest.NewServer(api.New(repo, blobs, privateKey, api.Options{}))
 	t.Cleanup(server.Close)
 	client := &http.Client{Timeout: 10 * time.Second}
 
@@ -129,10 +129,13 @@ func TestCatalogueStack(t *testing.T) {
 		t.Fatalf("missing developer or localized text: %+v", detail)
 	}
 	rawDetail := decode[map[string]json.RawMessage](t, body)
-	for _, field := range []string{"releases", "caps", "rating_histogram", "top_reviews"} {
+	for _, field := range []string{"releases", "caps", "top_reviews"} {
 		if string(rawDetail[field]) != "[]" {
 			t.Fatalf("metadata-only detail field %q = %s, want []", field, rawDetail[field])
 		}
+	}
+	if string(rawDetail["rating_histogram"]) != "[0,0,0,0,0]" {
+		t.Fatalf("unrated histogram = %s, want five zeros", rawDetail["rating_histogram"])
 	}
 
 	fixtureBytes, err := os.ReadFile(fixture)
@@ -278,6 +281,7 @@ func TestCatalogueStack(t *testing.T) {
 	}
 	checkClassicRelease(t, ctx, repo, blobs, client, server.URL, privateKey)
 	checkWebPublication(t, ctx, repo, blobs, privateKey)
+	checkNPKAndRatings(t, ctx, repo, blobs, privateKey)
 }
 
 // Use the real catalogue bucket for readiness, then send writes to a bucket
