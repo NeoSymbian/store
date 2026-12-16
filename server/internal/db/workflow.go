@@ -513,8 +513,8 @@ func (w *Workflow) AppInstalls(ctx context.Context, githubID int64) (map[string]
 	return w.db.AppInstalls(ctx, githubID)
 }
 
-func (w *Workflow) DeveloperReviews(ctx context.Context, githubID int64, app string) ([]OwnerReview, error) {
-	return w.db.DeveloperReviews(ctx, githubID, app)
+func (w *Workflow) DeveloperReviews(ctx context.Context, githubID int64, app string, after *ReviewCursor) ([]OwnerReview, error) {
+	return w.db.DeveloperReviews(ctx, githubID, app, after)
 }
 
 func (w *Workflow) Developers(ctx context.Context) ([]Developer, error) { return w.db.Developers(ctx) }
@@ -525,4 +525,8 @@ func (w *Workflow) Developer(ctx context.Context, githubID int64) (Developer, er
 
 func (w *Workflow) SetSuspended(ctx context.Context, adminID, githubID int64, suspended bool, note string) error {
 	return w.db.SetSuspended(ctx, adminID, githubID, suspended, note)
+}
+
+func (w *Workflow) SetAdmin(ctx context.Context, ownerID, githubID int64, admin bool, note string) error {
+	return w.db.SetAdmin(ctx, ownerID, githubID, admin, note)
 }

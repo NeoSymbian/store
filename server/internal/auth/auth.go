@@ -44,12 +44,15 @@ var ErrSuspended = errors.New("account suspended")
 type Account struct {
 	ID    int64  `json:"id"`
 	Login string `json:"login"`
+	// Admin is a granted admin (console_admins); the owner is an admin regardless.
+	Admin bool `json:"admin,omitempty"`
 }
 
 type Identity struct {
 	ID    int64
 	Login string
 	Admin bool
+	Owner bool
 	CSRF  string
 }
 
@@ -132,9 +135,23 @@ func (a *Auth) Guard(next http.Handler) http.Handler {
 	})
 }
 
-func (a *Auth) Require(next http.Handler) http.Handler { return a.authorize(next, false) }
+type level int
 
-func (a *Auth) Admin(next http.Handler) http.Handler { return a.authorize(next, true) }
+const (
+	developer level = iota
+	admin
+	owner
+)
+
+func (a *Auth) Require(next http.Handler) http.Handler { return a.authorize(next, developer) }
+
+func (a *Auth) Admin(next http.Handler) http.Handler { return a.authorize(next, admin) }
+
+// OwnerID is the store owner's GitHub ID: always an admin, never suspendable.
+func (a *Auth) OwnerID() int64 { return a.ownerID }
+
+// Owner is for granting and revoking admin rights.
+func (a *Auth) Owner(next http.Handler) http.Handler { return a.authorize(next, owner) }
 
 type identityKey struct{}
 
@@ -143,7 +160,7 @@ func Current(r *http.Request) Identity {
 	return identity
 }
 
-func (a *Auth) authorize(next http.Handler, admin bool) http.Handler {
+func (a *Auth) authorize(next http.Handler, need level) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session := cookieToken(r, sessionCookie)
 		if session == "" {
@@ -160,12 +177,13 @@ func (a *Auth) authorize(next http.Handler, admin bool) http.Handler {
 			http.Error(w, "Sign-in service unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		if admin && account.ID != a.ownerID {
-			http.Error(w, "Owner access required", http.StatusForbidden)
+		isOwner := account.ID == a.ownerID
+		if need == owner && !isOwner || need == admin && !isOwner && !account.Admin {
+			http.Error(w, "Admin access required", http.StatusForbidden)
 			return
 		}
 		identity := Identity{
-			ID: account.ID, Login: account.Login, Admin: account.ID == a.ownerID,
+			ID: account.ID, Login: account.Login, Admin: isOwner || account.Admin, Owner: isOwner,
 			CSRF: base64.RawURLEncoding.EncodeToString(digest("csrf/v1:" + session)),
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !a.validForm(w, r, identity.CSRF) {

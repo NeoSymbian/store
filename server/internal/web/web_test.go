@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -242,16 +243,51 @@ func TestQueueRowsWhat(t *testing.T) {
 
 type reviewsWorkflow struct {
 	Workflow
-	app string
+	app   string
+	after *db.ReviewCursor
+	many  bool
 }
 
 func (f *reviewsWorkflow) OwnedApps(context.Context, int64) ([]catalog.Summary, error) {
 	return []catalog.Summary{{ID: "mine", Name: "Mine"}}, nil
 }
 
-func (f *reviewsWorkflow) DeveloperReviews(_ context.Context, _ int64, app string) ([]db.OwnerReview, error) {
-	f.app = app
-	return []db.OwnerReview{{AppID: "mine", Stars: 5, Text: "Great"}}, nil
+func (f *reviewsWorkflow) DeveloperReviews(_ context.Context, _ int64, app string, after *db.ReviewCursor) ([]db.OwnerReview, error) {
+	f.app, f.after = app, after
+	if !f.many {
+		return []db.OwnerReview{{AppID: "mine", Stars: 5, Text: "Great"}}, nil
+	}
+	reviews := make([]db.OwnerReview, db.ReviewPage+1)
+	for i := range reviews {
+		key := bytes.Repeat([]byte{byte(i)}, 32)
+		reviews[i] = db.OwnerReview{AppID: "mine", Key: key, Device: "0000", UpdatedAt: time.UnixMicro(int64(1e15 - i))}
+	}
+	return reviews, nil
+}
+
+func TestOwnerReviewsPages(t *testing.T) {
+	flow := &reviewsWorkflow{many: true}
+	site := New(&fakeCatalogue{}, flow)
+	rec := httptest.NewRecorder()
+	site.ownerReviews(rec, httptest.NewRequest(http.MethodGet, "/console/reviews?app=mine", nil))
+	older := regexp.MustCompile(`href="/console/reviews\?app=mine&amp;before=([A-Za-z0-9_-]+)"`).FindStringSubmatch(rec.Body.String())
+	if rec.Code != http.StatusOK || older == nil || strings.Count(rec.Body.String(), "review-item") != db.ReviewPage {
+		t.Fatalf("first page: %d, older link %v", rec.Code, older)
+	}
+	rec = httptest.NewRecorder()
+	site.ownerReviews(rec, httptest.NewRequest(http.MethodGet, "/console/reviews?app=mine&before="+older[1], nil))
+	last := bytes.Repeat([]byte{db.ReviewPage - 1}, 32)
+	if rec.Code != http.StatusOK || flow.after == nil || flow.after.AppID != "mine" || !bytes.Equal(flow.after.Key, last) ||
+		flow.after.UpdatedAt.UnixMicro() != 1e15-(db.ReviewPage-1) {
+		t.Fatalf("cursor did not round-trip: %d %+v", rec.Code, flow.after)
+	}
+	for _, bad := range []string{"x", "bm90fGEgY3Vyc29y"} {
+		rec = httptest.NewRecorder()
+		site.ownerReviews(rec, httptest.NewRequest(http.MethodGet, "/console/reviews?before="+bad, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("bad cursor %q: %d", bad, rec.Code)
+		}
+	}
 }
 
 func TestOwnerReviewsOnlyForOwnApps(t *testing.T) {
@@ -290,20 +326,46 @@ func TestAssetURLsCarryTheContentHash(t *testing.T) {
 	}
 }
 
-func TestDeveloperPageMarksTheAdminAndHidesSuspend(t *testing.T) {
-	view := developerPage{Developer: db.Developer{ID: 7, Login: "owner"}}
+func TestDeveloperPageShowsAdminControlsByRole(t *testing.T) {
+	plain := db.Developer{ID: 7, Login: "dev"}
+	granted := db.Developer{ID: 7, Login: "dev", Admin: true}
 	for _, entry := range []struct {
-		viewer      int64
-		admin, form bool
-	}{{viewer: 7, admin: true}, {viewer: 9, form: true}} {
-		rec := httptest.NewRecorder()
-		render(rec, http.StatusOK, "developer", page{Console: true, Admin: true, UserID: entry.viewer, Data: view})
-		body := rec.Body.String()
-		if got := strings.Contains(body, "Store admin"); got != entry.admin {
-			t.Errorf("viewer %d: Store admin shown = %v", entry.viewer, got)
-		}
-		if got := strings.Contains(body, `/console/developers/7/suspend`); got != entry.form {
-			t.Errorf("viewer %d: suspend form shown = %v", entry.viewer, got)
-		}
+		name        string
+		viewerOwner bool
+		view        developerPage
+		want, not   []string
+	}{
+		{"owner's own page", true, developerPage{Developer: plain, Owner: true, Admin: true, Protected: true},
+			[]string{"Store owner", "admin-chip"}, []string{"/suspend", "/admin"}},
+		{"owner on a developer", true, developerPage{Developer: plain},
+			[]string{`value="grant"`, `/console/developers/7/suspend`}, []string{"Store owner", "admin-chip\">ADMIN</span></h1>"}},
+		{"owner on an admin", true, developerPage{Developer: granted, Admin: true},
+			[]string{`value="revoke"`, "/suspend", "ADMIN"}, nil},
+		{"admin on an admin", false, developerPage{Developer: granted, Admin: true, Protected: true},
+			[]string{"ADMIN"}, []string{"/suspend", "/admin"}},
+		{"admin on a developer", false, developerPage{Developer: plain},
+			[]string{"/suspend"}, []string{"/admin"}},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			render(rec, http.StatusOK, "developer", page{Console: true, Admin: true, Owner: entry.viewerOwner, Data: entry.view})
+			body := rec.Body.String()
+			for _, want := range entry.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("missing %q", want)
+				}
+			}
+			for _, not := range entry.not {
+				if strings.Contains(body, not) {
+					t.Errorf("unexpected %q", not)
+				}
+			}
+		})
+	}
+}
+
+func TestSISLanguageNames(t *testing.T) {
+	if got := sisLangs([]uint32{1, 93, 999}); got != "en, uk, lang 999" {
+		t.Fatalf("sisLangs = %q", got)
 	}
 }

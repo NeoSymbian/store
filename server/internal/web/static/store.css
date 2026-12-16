@@ -201,10 +201,10 @@ details > :not(summary) { margin-block-start: 10px; }
 }
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.new-app { position: relative; }
-.new-app summary { list-style: none; }
-.new-app summary::-webkit-details-marker { display: none; }
-.new-app[open] form { position: absolute; right: 0; top: calc(100% + 8px); z-index: 1; width: min(22rem, 90vw); }
+/* New app: a popover (no JS); browsers without popover show it inline. */
+.dialog[popover] { margin: auto; width: min(28rem, 92vw); color: var(--ink-2); box-shadow: 0 24px 64px #000a; }
+.dialog::backdrop { background: #000000a6; }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .review-item.row { justify-content: space-between; align-items: flex-start; }
 .app-cell a { color: var(--ink); text-decoration: none; }
 .app-cell a:hover { color: var(--link-hover); text-decoration: underline; }

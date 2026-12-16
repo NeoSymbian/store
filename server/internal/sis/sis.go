@@ -27,9 +27,11 @@ const (
 	versionRangeField       = 5
 	dateTimeField           = 8
 	uidField                = 9
+	languageField           = 11
 	contentsField           = 12
 	controllerField         = 13
 	infoField               = 14
+	supportedLanguagesField = 15
 	prerequisitesField      = 17
 	dependencyField         = 18
 	certificateChainField   = 22
@@ -61,7 +63,11 @@ type Package struct {
 	Targets               []Prerequisite `json:"targets"`
 	Dependencies          []Prerequisite `json:"dependencies"`
 	RequestedCapabilities []string       `json:"requested_capabilities"`
-	Signer                *Signer        `json:"signer,omitempty"`
+	// Languages are the controller's TLanguage codes; Files and InstalledBytes count the files it installs.
+	Languages      []uint32 `json:"languages,omitempty"`
+	Files          int      `json:"files,omitempty"`
+	InstalledBytes int64    `json:"installed_bytes,omitempty"`
+	Signer         *Signer  `json:"signer,omitempty"`
 }
 
 type Prerequisite struct {

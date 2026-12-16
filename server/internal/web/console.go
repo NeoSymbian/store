@@ -4,6 +4,7 @@ package web
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/NeoSymbian/store/server/internal/auth"
 	"github.com/NeoSymbian/store/server/internal/catalog"
@@ -44,10 +47,11 @@ type Workflow interface {
 	Reports(ctx context.Context) ([]catalog.Report, error)
 	SetRatingHidden(ctx context.Context, adminID int64, appID string, key []byte, hidden bool) error
 	AppInstalls(ctx context.Context, githubID int64) (map[string]int64, error)
-	DeveloperReviews(ctx context.Context, githubID int64, app string) ([]db.OwnerReview, error)
+	DeveloperReviews(ctx context.Context, githubID int64, app string, after *db.ReviewCursor) ([]db.OwnerReview, error)
 	Developers(ctx context.Context) ([]db.Developer, error)
 	Developer(ctx context.Context, githubID int64) (db.Developer, error)
 	SetSuspended(ctx context.Context, adminID, githubID int64, suspended bool, note string) error
+	SetAdmin(ctx context.Context, ownerID, githubID int64, admin bool, note string) error
 }
 
 type keysPage struct {
@@ -87,10 +91,17 @@ type reviewsPage struct {
 	Apps    []catalog.Summary
 	App     string
 	Reviews []db.OwnerReview
+	// Older is the cursor of the next page, empty on the last one; Paged: this is not the first page.
+	Older string
+	Paged bool
 }
 
 type developerPage struct {
-	Developer   db.Developer
+	Developer db.Developer
+	// Admin: the account is the owner or a granted admin. Protected: the viewer may not suspend it or revoke its keys.
+	Admin       bool
+	Owner       bool
+	Protected   bool
 	Keys        []db.DevKey
 	Submissions []db.Submission
 }
@@ -118,6 +129,7 @@ type reviewPage struct {
 }
 
 func (s *Site) RegisterConsole(mux *http.ServeMux, login *auth.Auth) {
+	s.ownerID = login.OwnerID()
 	mux.Handle("GET /console/{$}", login.Require(http.HandlerFunc(s.dashboard)))
 	mux.Handle("POST /console/drafts", login.Require(http.HandlerFunc(s.createDraft)))
 	mux.Handle("GET /console/submissions/{id}", login.Require(http.HandlerFunc(s.submission)))
@@ -145,12 +157,13 @@ func (s *Site) RegisterConsole(mux *http.ServeMux, login *auth.Auth) {
 	mux.Handle("GET /console/developers/{id}", login.Admin(http.HandlerFunc(s.developer)))
 	mux.Handle("POST /console/developers/{id}/suspend", login.Admin(http.HandlerFunc(s.suspend)))
 	mux.Handle("POST /console/developers/{id}/keys/{key}/revoke", login.Admin(http.HandlerFunc(s.adminRevokeKey)))
+	mux.Handle("POST /console/developers/{id}/admin", login.Owner(http.HandlerFunc(s.setAdmin)))
 }
 
 // consolePage fills the page chrome; nav names the sidebar item to mark as current.
 func consolePage(r *http.Request, title, nav string, data any) page {
 	actor := auth.Current(r)
-	return page{Title: title, Console: true, Nav: nav, CSRF: actor.CSRF, Login: actor.Login, Admin: actor.Admin, UserID: actor.ID, Data: data}
+	return page{Title: title, Console: true, Nav: nav, CSRF: actor.CSRF, Login: actor.Login, Admin: actor.Admin, Owner: actor.Owner, Data: data}
 }
 
 func (s *Site) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -420,8 +433,15 @@ func (s *Site) review(w http.ResponseWriter, r *http.Request) {
 
 func (s *Site) decide(w http.ResponseWriter, r *http.Request) {
 	id, err := submissionID(r)
+	actor := auth.Current(r)
+	if err == nil && r.PostFormValue("decision") == "approve" && !actor.Owner {
+		// Approving signs with the store key: an admin's own submission needs a second pair of eyes.
+		var item db.Submission
+		if item, err = s.lookup(r, true); err == nil && item.OwnerID == actor.ID {
+			err = errSelfApproval
+		}
+	}
 	if err == nil {
-		actor := auth.Current(r)
 		_ = r.ParseForm()
 		err = s.workflow.Decide(r.Context(), actor.ID, actor.Login, id, r.PostFormValue("decision"), r.PostFormValue("note"),
 			r.PostForm["cap"])
@@ -495,6 +515,8 @@ func reviewStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, db.ErrReviewQuota):
 		return http.StatusTooManyRequests
+	case errors.Is(err, errForbidden), errors.Is(err, errSelfApproval):
+		return http.StatusForbidden
 	default:
 		return http.StatusInternalServerError
 	}
@@ -511,7 +533,7 @@ func reviewMessage(err error) string {
 			return "The submission is no longer current. Open it again to see the latest status."
 		}
 		return err.Error()
-	case http.StatusBadRequest:
+	case http.StatusBadRequest, http.StatusForbidden:
 		return err.Error()
 	case http.StatusTooManyRequests:
 		if err.Error() != db.ErrReviewQuota.Error() {
@@ -640,12 +662,45 @@ func (s *Site) ownerReviews(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, r, db.ErrReviewNotFound)
 		return
 	}
-	reviews, err := s.workflow.DeveloperReviews(r.Context(), id, app)
+	view := reviewsPage{Apps: apps, App: app, Paged: r.URL.Query().Has("before")}
+	var after *db.ReviewCursor
+	if view.Paged {
+		if after, err = decodeReviewCursor(r.URL.Query().Get("before")); err != nil {
+			consoleError(w, r, err)
+			return
+		}
+	}
+	view.Reviews, err = s.workflow.DeveloperReviews(r.Context(), id, app, after)
 	if err != nil {
 		consoleError(w, r, err)
 		return
 	}
-	render(w, http.StatusOK, "reviews", consolePage(r, "Reviews", "reviews", reviewsPage{Apps: apps, App: app, Reviews: reviews}))
+	if len(view.Reviews) > db.ReviewPage {
+		view.Reviews = view.Reviews[:db.ReviewPage]
+		view.Older = encodeReviewCursor(view.Reviews[db.ReviewPage-1])
+	}
+	render(w, http.StatusOK, "reviews", consolePage(r, "Reviews", "reviews", view))
+}
+
+// The Reviews page cursor: the last review's time (µs, as Postgres keeps it), app and device key.
+func encodeReviewCursor(last db.OwnerReview) string {
+	raw := fmt.Sprintf("%d|%s|%x", last.UpdatedAt.UnixMicro(), last.AppID, last.Key)
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func decodeReviewCursor(value string) (*db.ReviewCursor, error) {
+	invalid := fmt.Errorf("%w: unknown page of reviews", db.ErrReviewInvalid)
+	raw, err := base64.RawURLEncoding.DecodeString(value)
+	parts := strings.Split(string(raw), "|")
+	if err != nil || len(parts) != 3 {
+		return nil, invalid
+	}
+	micros, err := strconv.ParseInt(parts[0], 10, 64)
+	key, keyErr := hex.DecodeString(parts[2])
+	if err != nil || keyErr != nil || len(key) != 32 || parts[1] == "" {
+		return nil, invalid
+	}
+	return &db.ReviewCursor{UpdatedAt: time.UnixMicro(micros), AppID: parts[1], Key: key}, nil
 }
 
 func (s *Site) developers(w http.ResponseWriter, r *http.Request) {
@@ -653,6 +708,9 @@ func (s *Site) developers(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		consoleError(w, r, err)
 		return
+	}
+	for i := range items {
+		items[i].Admin = items[i].Admin || items[i].ID == s.ownerID
 	}
 	render(w, http.StatusOK, "developers", consolePage(r, "Developers", "developers", items))
 }
@@ -681,11 +739,38 @@ func (s *Site) developer(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, r, err)
 		return
 	}
+	view.Owner = id == s.ownerID
+	view.Admin = view.Owner || view.Developer.Admin
+	view.Protected = s.protected(r, view.Developer)
 	render(w, http.StatusOK, "developer", consolePage(r, "@"+view.Developer.Login, "developers", view))
 }
 
-func (s *Site) suspend(w http.ResponseWriter, r *http.Request) {
+// errForbidden is an admin action on an account only the owner may touch.
+var errForbidden = errors.New("only the store owner can change an admin's account")
+
+var errSelfApproval = errors.New("another admin must approve your own submission")
+
+// protected: the owner can't be suspended, and only the owner acts on another admin's account.
+func (s *Site) protected(r *http.Request, target db.Developer) bool {
+	actor := auth.Current(r)
+	return target.ID == s.ownerID || target.ID == actor.ID || target.Admin && !actor.Owner
+}
+
+// guard loads the target account and refuses a protected one.
+func (s *Site) guard(r *http.Request) (int64, error) {
 	id, err := developerID(r)
+	if err != nil {
+		return 0, err
+	}
+	target, err := s.workflow.Developer(r.Context(), id)
+	if err == nil && s.protected(r, target) {
+		err = errForbidden
+	}
+	return id, err
+}
+
+func (s *Site) suspend(w http.ResponseWriter, r *http.Request) {
+	id, err := s.guard(r)
 	action := r.PostFormValue("action")
 	if err == nil && action != "suspend" && action != "unsuspend" {
 		err = db.ErrReviewInvalid
@@ -700,11 +785,35 @@ func (s *Site) suspend(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/console/developers/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 }
 
-func (s *Site) adminRevokeKey(w http.ResponseWriter, r *http.Request) {
+func (s *Site) setAdmin(w http.ResponseWriter, r *http.Request) {
 	id, err := developerID(r)
+	action := r.PostFormValue("action")
+	if err == nil && action != "grant" && action != "revoke" {
+		err = db.ErrReviewInvalid
+	}
+	if err == nil {
+		err = s.workflow.SetAdmin(r.Context(), auth.Current(r).ID, id, action == "grant", r.PostFormValue("note"))
+	}
+	if err != nil {
+		consoleError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/console/developers/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+}
+
+func (s *Site) adminRevokeKey(w http.ResponseWriter, r *http.Request) {
+	id, err := s.guard(r)
 	key, keyErr := strconv.ParseInt(r.PathValue("key"), 10, 64)
 	if err == nil && (keyErr != nil || key < 1) {
 		err = db.ErrReviewNotFound
+	}
+	if err == nil {
+		// The guard checked the account in the path, so the key must be that account's.
+		var keys []db.DevKey
+		keys, err = s.workflow.Keys(r.Context(), id)
+		if err == nil && !slices.ContainsFunc(keys, func(k db.DevKey) bool { return k.ID == key }) {
+			err = db.ErrReviewNotFound
+		}
 	}
 	if err == nil {
 		err = s.workflow.RevokeKey(r.Context(), auth.Current(r).ID, true, key)

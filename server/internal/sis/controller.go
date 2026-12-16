@@ -39,13 +39,15 @@ type Signer struct {
 }
 
 type controllerFields struct {
-	info, prerequisites, install, logo, chain, index []byte
+	info, languages, prerequisites, install, logo, chain, index []byte
 }
 
 type packageFiles struct {
 	units      [][]fileFrame
 	caps       uint64
 	hasInstall bool
+	files      int
+	bytes      int64
 }
 
 func readController(controller []byte, units [][]fileFrame) (Package, error) {
@@ -69,6 +71,9 @@ func readController(controller []byte, units [][]fileFrame) (Package, error) {
 		return Package{}, errors.New("SIS full application has no installable file payload")
 	}
 	pkg.RequestedCapabilities = capabilities(files.caps)
+	pkg.Files, pkg.InstalledBytes = files.files, files.bytes
+	// Display only: a malformed list leaves Languages empty rather than refusing the package.
+	pkg.Languages, _ = readLanguages(fields.languages)
 	pkg.Signer = readSigner(fields.chain)
 	return pkg, nil
 }
@@ -84,6 +89,8 @@ func splitController(controller []byte) (controllerFields, error) {
 		switch kind {
 		case infoField:
 			target = &fields.info
+		case supportedLanguagesField:
+			target = &fields.languages
 		case prerequisitesField:
 			target = &fields.prerequisites
 		case installBlockField:
@@ -193,6 +200,29 @@ func decodeNames(data []byte) ([]string, error) {
 		return nil
 	})
 	return names, err
+}
+
+// readLanguages reads SupportedLanguages: an array of Language fields, one TLanguage code each.
+func readLanguages(data []byte) ([]uint32, error) {
+	if data == nil {
+		return nil, nil
+	}
+	array, rest, err := take(data, arrayField)
+	if err != nil || len(rest) != 0 {
+		return nil, errMalformed
+	}
+	var languages []uint32
+	err = walkArray(array, languageField, func(raw []byte) error {
+		if len(raw) != 4 {
+			return errMalformed
+		}
+		languages = append(languages, little.Uint32(raw))
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return languages, nil
 }
 
 func readPrerequisites(data []byte) (targets, dependencies []Prerequisite, err error) {
@@ -357,6 +387,10 @@ func (p *packageFiles) readFile(data []byte, files []fileFrame, logo bool) error
 	}
 	if !logo && target && want.uncompressed > 0 && (op == opInstall || op == opRun) {
 		p.hasInstall = true
+	}
+	if !logo && op == opInstall {
+		p.files++
+		p.bytes += int64(min(want.uncompressed, MaxPackage<<4)) // display only; bounded so a forged size can't overflow
 	}
 	return nil
 }

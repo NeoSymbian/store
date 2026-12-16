@@ -2,15 +2,17 @@
 {{template "head" .}}
 <div class="page-head">
   <div><h1>My apps</h1><p class="muted">{{len .Data.Apps}} live app{{if ne (len .Data.Apps) 1}}s{{end}} · {{.Data.Waiting}} waiting for review</p></div>
-  <details class="new-app">
-    <summary class="button"><svg class="ic" aria-hidden="true"><use href="#g-upload"/></svg>New app</summary>
-    <form class="panel stack" method="post" action="/console/drafts">
+  <button type="button" class="button" popovertarget="new-app"><svg class="ic" aria-hidden="true"><use href="#g-upload"/></svg>New app</button>
+  <div id="new-app" popover class="panel stack dialog" role="dialog" aria-labelledby="new-app-title">
+    <div class="dialog-head"><h2 id="new-app-title">New app</h2>
+      <button type="button" class="button secondary" popovertarget="new-app" popovertargetaction="hide">Cancel</button></div>
+    <form class="stack" method="post" action="/console/drafts">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <label><span>Listing slug</span><input required name="slug" maxlength="64" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="example-app" aria-describedby="slug-help"></label>
       <p class="hint" id="slug-help">Lowercase letters, digits and hyphens. It becomes the app's address in the store.</p>
       <div><button class="button">Create draft</button></div>
     </form>
-  </details>
+  </div>
 </div>
 <section class="panel">
 {{if or .Data.Apps .Data.Submissions}}
@@ -167,6 +169,8 @@
     <div><dt>version</dt><dd>{{version $release.Version}}{{with .Package.InstallType}} · install type {{.}}{{end}}</dd></div>
     {{if .Package.Targets}}<div><dt>targets</dt><dd>{{range $i, $t := .Package.Targets}}{{if $i}}, {{end}}{{range $j, $n := $t.Names}}{{if not $j}}{{$n}} {{end}}{{end}}({{printf "0x%08X" $t.UID}}){{end}}</dd></div>{{end}}
     {{if .Package.Dependencies}}<div><dt>depends</dt><dd>{{range $i, $t := .Package.Dependencies}}{{if $i}}, {{end}}{{range $j, $n := $t.Names}}{{if not $j}}{{$n}} {{end}}{{end}}({{printf "0x%08X" $t.UID}}){{end}}</dd></div>{{end}}
+    {{with .Package.Languages}}<div><dt>languages</dt><dd>{{sisLangs .}}</dd></div>{{end}}
+    {{if .Package.Files}}<div><dt>files</dt><dd>{{.Package.Files}} installed · {{size .Package.InstalledBytes}}</dd></div>{{end}}
     <div><dt>signed by</dt><dd>{{with .Package.Signer}}{{.Subject}} · not a trusted root (shown only){{else}}unsigned{{end}}</dd></div>
   </dl>
 </section>
@@ -387,8 +391,10 @@
     {{if .Text}}<p class="prose">{{.Text}}</p>{{end}}
   </article>
 {{else}}
-  <p class="muted">No reviews yet.</p>
+  <p class="muted">{{if .Data.Paged}}No older reviews.{{else}}No reviews yet.{{end}}</p>
 {{end}}
+{{if or .Data.Older .Data.Paged}}<p class="row">{{if .Data.Paged}}<a href="/console/reviews{{with .Data.App}}?app={{.}}{{end}}">Newest</a>{{end}}
+  {{with .Data.Older}}<a href="/console/reviews?{{with $.Data.App}}app={{.}}&amp;{{end}}before={{.}}">Older reviews →</a>{{end}}</p>{{end}}
 </section>
 {{template "foot" .}}
 {{end}}
@@ -400,7 +406,7 @@
   <div class="table-wrap"><table class="table">
     <thead><tr><th scope="col">Developer</th><th scope="col">Apps</th><th scope="col">Active keys</th><th scope="col">UID range</th><th scope="col">Last activity</th><th scope="col">Status</th></tr></thead>
     <tbody>{{range .Data}}<tr>
-      <td><a href="/console/developers/{{.ID}}"><strong>@{{.Login}}</strong></a><span class="sub"> · {{.ID}}</span>{{if eq .ID $.UserID}} <span class="admin-chip">ADMIN</span>{{end}}</td>
+      <td><a href="/console/developers/{{.ID}}"><strong>@{{.Login}}</strong></a><span class="sub"> · {{.ID}}</span>{{if .Admin}} <span class="admin-chip">ADMIN</span>{{end}}</td>
       <td class="num">{{.Apps}}</td>
       <td class="num">{{.ActiveKeys}}</td>
       <td>{{range .Ranges}}<code>{{.}}</code> {{else}}—{{end}}</td>
@@ -416,14 +422,23 @@
 {{template "head" .}}
 {{$dev := .Data.Developer}}
 <p><a href="/console/developers">← Developers</a></p>
-{{/* Admin pages are owner-only, so the viewer is the store's one admin. */}}
-<div class="page-head"><div><h1>@{{$dev.Login}}{{if eq $dev.ID $.UserID}} <span class="admin-chip">ADMIN</span>{{end}}</h1>
+<div class="page-head"><div><h1>@{{$dev.Login}}{{if .Data.Admin}} <span class="admin-chip">ADMIN</span>{{end}}</h1>
   <p class="muted">GitHub {{$dev.ID}} · {{$dev.Apps}} apps · {{$dev.ActiveKeys}} active keys{{range $dev.Ranges}} · <code>{{.}}</code>{{end}}</p></div>
   {{if $dev.SuspendedAt}}<span class="status suspended">Suspended {{$dev.SuspendedAt.Format "2006-01-02"}}</span>{{else}}<span class="status live">Active</span>{{end}}
 </div>
-{{if eq $dev.ID $.UserID}}
-<section class="panel stack"><h2>Store admin</h2><p class="hint">This account is the store owner, set by <code>STORE_GITHUB_OWNER_ID</code>. It reviews and signs releases and can't be suspended.</p></section>
-{{else}}
+{{if .Data.Owner}}
+<section class="panel stack"><h2>Store owner</h2><p class="hint">Set by <code>STORE_GITHUB_OWNER_ID</code>. Always an admin, grants admin rights, can't be suspended.</p></section>
+{{else if $.Owner}}
+<form class="panel stack" method="post" action="/console/developers/{{$dev.ID}}/admin">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <h2>Admin rights</h2>
+  {{if $dev.Admin}}<p class="hint">An admin reviews, approves and signs releases, moderates reviews and suspends developers. Revoking takes effect on their next request.</p>
+  {{else}}<p class="hint">An admin reviews, approves and signs releases with the store key, moderates reviews and suspends developers. Only you grant or revoke it.</p>{{end}}
+  <label><span>Note for the audit log</span><textarea required name="note" rows="2" maxlength="2000"></textarea></label>
+  <div>{{if $dev.Admin}}<button name="action" value="revoke" class="button secondary">Revoke admin</button>{{else}}<button name="action" value="grant" class="button">Grant admin</button>{{end}}</div>
+</form>
+{{end}}
+{{if not .Data.Protected}}
 <form class="panel stack" method="post" action="/console/developers/{{$dev.ID}}/suspend">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{if $dev.SuspendedAt}}
@@ -446,7 +461,7 @@
     <tbody>{{range .Data.Keys}}<tr>
       <td>{{.Label}}</td><td><code class="digest">{{.PubKey}}</code></td>
       <td>{{with .RevokedAt}}<span class="status rejected">revoked {{.Format "2006-01-02"}}</span>{{else}}<span class="status live">active</span>{{end}}</td>
-      <td class="end">{{if not .RevokedAt}}<form method="post" action="/console/developers/{{$dev.ID}}/keys/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="button secondary">Revoke</button></form>{{end}}</td>
+      <td class="end">{{if and (not .RevokedAt) (not $.Data.Protected)}}<form method="post" action="/console/developers/{{$dev.ID}}/keys/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="button secondary">Revoke</button></form>{{end}}</td>
     </tr>{{end}}</tbody>
   </table></div>{{else}}<p class="muted">No keys.</p>{{end}}
 </section>

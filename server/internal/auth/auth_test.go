@@ -121,6 +121,9 @@ func TestGitHubFlowSessionAndRoles(t *testing.T) {
 	mux.Handle("GET /console/admin", service.Admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})))
+	mux.Handle("GET /console/owner", service.Owner(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})))
 	mux.Handle("POST /console/upload", service.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})))
@@ -182,6 +185,11 @@ func TestGitHubFlowSessionAndRoles(t *testing.T) {
 	if got := perform(handler, r); got.Code != http.StatusNoContent {
 		t.Fatalf("owner access: %d", got.Code)
 	}
+	r = request(http.MethodGet, "/console/owner", nil)
+	r.AddCookie(owner)
+	if got := perform(handler, r); got.Code != http.StatusNoContent {
+		t.Fatalf("owner-only access: %d", got.Code)
+	}
 	flow, state = start()
 	developer := responseCookie(t, callback(flow, owner, state, "developer"), sessionCookie)
 	if _, exists := storage.sessions[string(digest(owner.Value))]; exists {
@@ -191,6 +199,26 @@ func TestGitHubFlowSessionAndRoles(t *testing.T) {
 	r.AddCookie(developer)
 	if got := perform(handler, r); got.Code != http.StatusForbidden {
 		t.Fatalf("developer impersonated owner by login name: %d", got.Code)
+	}
+	// A granted admin reaches admin pages but not the owner's; a revoke applies on the next request.
+	stored := string(digest(developer.Value))
+	if storage.sessions[stored].ID != 2 {
+		t.Fatal("developer session not found")
+	}
+	for _, granted := range []bool{true, false} {
+		account := storage.sessions[stored]
+		account.Admin = granted
+		storage.sessions[stored] = account
+		for path, want := range map[string]int{"/console/admin": http.StatusForbidden, "/console/owner": http.StatusForbidden} {
+			if granted && path == "/console/admin" {
+				want = http.StatusNoContent
+			}
+			r = request(http.MethodGet, path, nil)
+			r.AddCookie(developer)
+			if got := perform(handler, r); got.Code != want {
+				t.Fatalf("admin=%v %s: %d, want %d", granted, path, got.Code, want)
+			}
+		}
 	}
 	r = request(http.MethodGet, "/console/identity", nil)
 	r.AddCookie(developer)

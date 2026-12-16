@@ -189,7 +189,42 @@ func checkWebPublication(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 		t.Fatalf("suspended developer got a session: %v", err)
 	}
 	postForm(t, ownerClient, server.URL, suspendPath, ownerCSRF, url.Values{"action": {"unsuspend"}, "note": {"Appeal accepted"}}, 303)
-	workflowClient(t, ctx, repo, server, developer, "fixture-developer")
+	developerClient = workflowClient(t, ctx, repo, server, developer, "fixture-developer")
+	developerCSRF = workflowCSRF(t, developerClient, server.URL)
+
+	// Admins: only the owner grants. A granted admin reviews, but can't grant, touch the owner or another
+	// admin, or approve their own submission. A revoke applies on the next request.
+	const second int64 = 7311
+	secondClient := workflowClient(t, ctx, repo, server, second, "fixture-admin")
+	secondCSRF := workflowCSRF(t, secondClient, server.URL)
+	adminPath := func(id int64) string { return fmt.Sprintf("/console/developers/%d/admin", id) }
+	grant := func(note string) url.Values { return url.Values{"action": {"grant"}, "note": {note}} }
+	postForm(t, ownerClient, server.URL, adminPath(owner), ownerCSRF, grant("self"), 400)
+	postForm(t, ownerClient, server.URL, adminPath(second), ownerCSRF, url.Values{"action": {"grant"}}, 400)
+	postForm(t, developerClient, server.URL, adminPath(second), developerCSRF, grant("not mine to give"), 403)
+	request(t, secondClient, server.URL+"/console/review", nil, 403)
+	postForm(t, ownerClient, server.URL, adminPath(second), ownerCSRF, grant("Co-reviewer"), 303)
+	postForm(t, ownerClient, server.URL, adminPath(second), ownerCSRF, grant("again"), 409)
+	request(t, secondClient, server.URL+"/console/review", nil, 200)
+	if _, list := request(t, ownerClient, server.URL+"/console/developers", nil, 200); bytes.Count(list, []byte(">ADMIN</span>")) != 3 {
+		t.Fatal("Developers should mark the owner and the granted admin (plus the header chip)")
+	}
+	postForm(t, secondClient, server.URL, adminPath(developer), secondCSRF, grant("owner only"), 403)
+	for _, target := range []int64{owner, second} {
+		postForm(t, secondClient, server.URL, fmt.Sprintf("/console/developers/%d/suspend", target), secondCSRF,
+			url.Values{"action": {"suspend"}, "note": {"no"}}, 403)
+	}
+	postForm(t, ownerClient, server.URL, fmt.Sprintf("/console/developers/%d/suspend", second), ownerCSRF,
+		url.Values{"action": {"suspend"}, "note": {"owner may"}}, 303)
+	postForm(t, ownerClient, server.URL, fmt.Sprintf("/console/developers/%d/suspend", second), ownerCSRF,
+		url.Values{"action": {"unsuspend"}, "note": {"back"}}, 303)
+	secondClient = workflowClient(t, ctx, repo, server, second, "fixture-admin")
+	secondCSRF = workflowCSRF(t, secondClient, server.URL)
+	own := postForm(t, secondClient, server.URL, "/console/drafts", secondCSRF, url.Values{"slug": {"admin-own"}}, 303)
+	postForm(t, secondClient, server.URL, "/console/review/"+strings.TrimPrefix(own, "/console/submissions/"), secondCSRF,
+		url.Values{"decision": {"approve"}}, 403)
+	postForm(t, ownerClient, server.URL, adminPath(second), ownerCSRF, url.Values{"action": {"revoke"}, "note": {"Done"}}, 303)
+	request(t, secondClient, server.URL+"/console/review", nil, 403)
 }
 
 func mustID(t *testing.T, path string) int64 {

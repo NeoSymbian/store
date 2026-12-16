@@ -61,6 +61,7 @@ var views = template.Must(template.New("store").Funcs(template.FuncMap{
 	"version":      func(v [3]uint32) string { return fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]) },
 	"has":          slices.Contains[[]string],
 	"langs":        langs,
+	"sisLangs":     sisLangs,
 	"rating":       func(r *float64) string { return strconv.FormatFloat(*r, 'f', 1, 64) },
 	"initial":      initial,
 	"upper":        strings.ToUpper,
@@ -108,9 +109,25 @@ func langs(texts map[string]npk.Text) string {
 	return strings.Join(codes, ", ")
 }
 
+// sisLanguages names the common Symbian TLanguage codes as the .npk pages do (BCP 47); others show as numbers.
+var sisLanguages = map[uint32]string{1: "en", 2: "fr", 3: "de", 4: "es", 5: "it", 6: "sv", 7: "da", 8: "no", 9: "fi",
+	10: "en-US", 13: "pt", 14: "tr", 16: "ru", 17: "hu", 18: "nl", 25: "cs", 27: "pl", 31: "zh-CN", 32: "ja", 37: "ar",
+	54: "el", 93: "uk"}
+
+func sisLangs(codes []uint32) string {
+	names := make([]string, len(codes))
+	for i, code := range codes {
+		if names[i] = sisLanguages[code]; names[i] == "" {
+			names[i] = "lang " + strconv.FormatUint(uint64(code), 10)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 type Site struct {
 	catalogue Catalogue
 	workflow  Workflow
+	ownerID   int64
 }
 
 func New(catalogue Catalogue, workflow Workflow) *Site {
@@ -124,7 +141,7 @@ type page struct {
 	CSRF    string
 	Login   string
 	Admin   bool
-	UserID  int64
+	Owner   bool
 	Error   string
 	Data    any
 }

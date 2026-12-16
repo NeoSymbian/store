@@ -317,7 +317,8 @@ Developers for the admin.
   `manifest.toml` or the SIS controller, and flags capabilities that are new
   since the last release.
 - **Reviews** (`/console/reviews`) lists the ratings on the developer's own
-  apps, read-only. Moderation is the admin's.
+  apps, read-only, 50 a page (newest first, an "Older reviews" link).
+  Moderation is the admin's.
 - **Review queue** (`/console/review`) shows what each submission is (new,
   update or listing edit), the capabilities it adds and how long it has
   waited. Reported reviews are listed below it, with Hide and Keep;
@@ -327,6 +328,14 @@ Developers for the admin.
   or suspend an account with a note. Suspension signs the developer out,
   refuses sign-in, and returns their pending submissions with the note. Listed
   apps stay listed. Every suspension is audited in `st2_audit`.
+
+**Admins.** The owner (`STORE_GITHUB_OWNER_ID`) is always an admin and is the
+only one who grants or revokes admin rights, from a developer's page
+(`console_admins`, audited as `grant-admin` / `revoke-admin`). A granted admin
+reviews, approves and signs, moderates reviews and suspends developers. A
+granted admin can't suspend the owner or another admin, can't revoke their
+keys, and can't approve their own submission. A revoke applies on the
+admin's next request.
 
 **Installs** counts download starts per package in `release_downloads`. A
 `/dl` response counts once when it is a 200, or a 206 whose range starts at
