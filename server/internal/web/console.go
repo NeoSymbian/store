@@ -52,7 +52,7 @@ type Workflow interface {
 	Developer(ctx context.Context, githubID int64) (db.Developer, error)
 	SetSuspended(ctx context.Context, adminID, githubID int64, suspended bool, note string) error
 	SetAdmin(ctx context.Context, ownerID, githubID int64, admin bool, note string) error
-	MachineRelease(ctx context.Context, body io.Reader, channel string, ts int64, sig []byte, now time.Time) (db.MachineResult, error)
+	MachineRelease(ctx context.Context, body io.Reader, channel string, ts int64, sig []byte, now time.Time, source db.MachineSource) (db.MachineResult, error)
 	DevReleases(ctx context.Context) ([]db.DevRelease, error)
 	Promote(ctx context.Context, ownerID int64, appID, abi string, code uint64) error
 }

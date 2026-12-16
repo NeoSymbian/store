@@ -2,4 +2,4 @@
 NEOINST.EXE    0xE0009002  libneoinst.a
 INSTCLI.EXE    0xE0009005  libinstcli.a
 SISREG.EXE     0xE0009003  libsisreg.a
-NEOSTORE.EXE   0xE0009001  libneostore.a
+NEOSTORE.EXE   0xE0009001  libneostore.a  caps=AllFiles npk=store

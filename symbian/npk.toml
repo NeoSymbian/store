@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# NeoStore system packages (docs apps/store-system-apps.md, NS18): one table per exes.txt npk= key. build's
+# tools/npk_stamp.py adds code (HEAD's commit time) and the build number (commit count) for rust/npk.toml.
+# `store` = NEOSTORE.EXE (this repo) + STOREGET.EXE (NeoSymbian/browser std/exes.txt, npk=store).
+# shortcut: the package's code is this repo's; a change to STOREGET alone publishes only after a commit here.
+
+[store]
+version = "0.1"
+name = "NeoStore"
+caption = "Apps and updates for NeoSymbian"
+group = "Apps"

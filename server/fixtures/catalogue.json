@@ -6,7 +6,8 @@
   "categories": [
     {"slug": "productivity", "name": "Productivity", "kind": "app"},
     {"slug": "tools", "name": "Tools", "kind": "app"},
-    {"slug": "arcade", "name": "Arcade", "kind": "game"}
+    {"slug": "arcade", "name": "Arcade", "kind": "game"},
+    {"slug": "system", "name": "Built-in apps", "kind": "app"}
   ],
   "apps": [
     {

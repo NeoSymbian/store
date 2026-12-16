@@ -14,9 +14,9 @@ inst-core = { path = "../crates/inst-core" }
 inst-ipc = { path = "../crates/inst-ipc" }
 inst-client = { path = "client" }
 # the UI server's protocol, at neoui's pin (NEOINST is a shell service, 1.19)
-neoui-proto = { git = "https://github.com/NeoSymbian/neoui", rev = "4c931cd7cc42d6696e49476b6559b370b6acd5d2" }
+neoui-proto = { git = "https://github.com/NeoSymbian/neoui", rev = "41290d15df320f627de097f81de0f4da221eaa31" }
 # NEOSTORE: the app API (GPL-3.0, links Slint) and Slint itself, at neoui's pins
-neoapp = { git = "https://github.com/NeoSymbian/neoui", rev = "4c931cd7cc42d6696e49476b6559b370b6acd5d2" }
+neoapp = { git = "https://github.com/NeoSymbian/neoui", rev = "41290d15df320f627de097f81de0f4da221eaa31" }
 slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "unsafe-single-threaded", "libm", "renderer-software"] }
 store-core = { path = "../crates/store-core" }
 store-ui = { path = "../crates/store-ui" }

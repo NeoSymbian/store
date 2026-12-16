@@ -53,6 +53,7 @@ pub(crate) fn phone() -> Package {
                 700,
             ),
         }],
+        icon: None,
     }
 }
 
@@ -156,6 +157,34 @@ mod packed {
                 (f.name().unwrap().to_string(), f.compression(), data)
             })
             .collect()
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+    #[test]
+    fn the_icon_is_signed_and_the_phone_still_reads_it() {
+        let mut p = phone();
+        p.icon = Some(PNG.to_vec());
+        assert!(p.manifest().unwrap().contains("icon = \"icon.png\""));
+        let npk = p.pack(&[0x11; 32]).unwrap();
+        let e = entries(&npk);
+        assert!(e.iter().any(|(n, _, d)| n == ICON && d == PNG));
+        let read = crate::read::read(&npk).unwrap();
+        assert_eq!(read.entry(ICON), Some(PNG));
+        // the icon is in the signed message: changing it breaks the signature
+        let mut q = p.clone();
+        q.icon = Some(b"\x89PNG\r\n\x1a\nother".to_vec());
+        let bad = p.pack(&[0x11; 32]).unwrap();
+        assert_ne!(bad, q.pack(&[0x11; 32]).unwrap());
+        p.icon = Some(b"GIF89a".to_vec());
+        assert!(p.manifest().is_err(), "only PNG icons");
+    }
+
+    #[test]
+    fn reads_the_icon_fixture() {
+        let npk = include_bytes!("../../../server/internal/npk/testdata/npk-pack-icon.npk");
+        let read = crate::read::read(npk).unwrap();
+        assert!(read.entry(ICON).unwrap().starts_with(b"\x89PNG"));
     }
 
     #[test]

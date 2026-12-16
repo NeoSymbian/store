@@ -136,6 +136,7 @@ mod tests {
                 name: "NEOCLOCK.EXE".into(),
                 image: img,
             }],
+            icon: None,
         }
     }
 
