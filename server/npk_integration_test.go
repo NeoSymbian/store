@@ -126,8 +126,8 @@ func checkNPKAndRatings(t *testing.T, ctx context.Context, repo *db.DB, blobs *b
 		t.Fatalf("index entry %+v", app)
 	}
 	_, elf := request(t, client, server.URL+"/v1/index?abi=elf64", nil, 200)
-	if bytes.Contains(elf, []byte(digest)) {
-		t.Fatal("an e32-aarch32 release is offered to elf64 phones")
+	if bytes.Contains(elf, []byte(`"id":"`+slug+`"`)) {
+		t.Fatalf("an app with only e32-aarch32 releases is listed for elf64 phones: %s", elf)
 	}
 	request(t, client, server.URL+"/v1/index?abi=arm64", nil, 400)
 	_, detailBody := request(t, client, server.URL+"/v1/apps/"+slug, nil, 200)
