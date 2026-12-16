@@ -179,6 +179,7 @@ func stageRelease(ctx context.Context, root *os.Root, storage ImageStore, input 
 	prepared.Input = input
 	prepared.Proof = proof
 	prepared.Channel = input.Channel
+	prepared.ApprovedSystemCaps = input.ApprovedSystemCaps
 	return prepared, nil
 }
 

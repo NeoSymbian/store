@@ -60,6 +60,8 @@ type ReleaseInput struct {
 	// ST20: the channel an imported release goes to ("" = stable) and a classic release's grade (NS24).
 	Channel string  `json:"channel,omitempty"`
 	Compat  *Compat `json:"compat,omitempty"`
+	// The system capabilities the owner approves for this import (NS07); only those the package requests count.
+	ApprovedSystemCaps []string `json:"approved_system_caps,omitempty"`
 }
 
 type PreparedRelease struct {
