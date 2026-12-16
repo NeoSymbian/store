@@ -185,6 +185,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "store-core"
+version = "0.1.0"
+dependencies = [
+ "inst-core",
+ "inst-ipc",
+]
+
+[[package]]
 name = "storeget-ipc"
 version = "0.1.0"
 
