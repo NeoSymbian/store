@@ -12,6 +12,7 @@ import "@neoui/fonts/DejaVuSansMono.ttf";
 import { Theme, Kit, Scroll, KeyboardFocus, Header, Footer, Tab, Act, NeoList, Button, Chip, Switch, ListRow, SectionHeader, Sheet, Skeleton, Spinner, HeaderButton, Glyph, PageDots } from "@neoui/kit.slint";
 import { Para, AppItem, Colors, Icons, AppIcon, Stars, PlatformBadge, RowButton, AppRow, AppTile, Section, Caps, KeyValue, CapRow, InfoCard, Radio, DriveCard, RadioRow, BottomBar } from "parts.slint";
 import { SearchInput } from "search.slint";
+import { FieldInput } from "@neoui/components/controls.slint";
 import { StoreGlyphs } from "@store-gen/glyphs.slint";
 
 export { Theme, Kit, Scroll, KeyboardFocus, AppItem }
@@ -83,6 +84,19 @@ export struct Package {
     e-free: string,
 }
 
+// A review's row (store-reviews): "Device 9C41", its stars, version and age, and its text.
+export struct ReviewItem {
+    name: string,
+    // the avatar's letter
+    initial: string,
+    stars: int,
+    // "v1.2.0"
+    version: string,
+    // "2 d", "today"
+    age: string,
+    text: string,
+}
+
 export global Store {
     // the footer's tab (Discover 0, Apps 1, Games 2, Updates 3) and the page over it (0 = the tab itself)
     in-out property <int> tab;
@@ -151,6 +165,26 @@ export global Store {
     in-out property <bool> show-classic: true;
     in property <string> drive-text: "C: Phone memory";
     in property <string> server: "store.neosymbian.org";
+    // ratings (ST8): the device key's "9C41…E07B" ("" = none yet), the app page's top reviews and the Reviews page
+    in property <string> device-key;
+    in property <[ReviewItem]> top-reviews;
+    in property <[ReviewItem]> reviews;
+    // Newest 0, Highest 1, Lowest 2 (the server's sort=new|high|low)
+    in-out property <int> review-sort;
+    // another page of reviews to fetch; a fetch running
+    in property <bool> reviews-more;
+    in property <bool> reviews-loading;
+    // the app is installed and the phone has a key: it can be rated
+    in property <bool> can-rate;
+    // this phone's own rating of the app ("Your review"); editable unless made with an earlier device key
+    in property <bool> rated;
+    in property <ReviewItem> mine;
+    in property <bool> mine-editable;
+    // the Rate sheet
+    in-out property <bool> rate-open;
+    in-out property <int> rate-stars;
+    in-out property <string> rate-text;
+    in property <bool> posting;
 
     callback tab-picked(int);
     callback menu-picked(int);
@@ -189,6 +223,13 @@ export global Store {
     callback library();
     callback settings-changed();
     callback pick-drive();
+    callback see-reviews();
+    callback review-sort-picked(int);
+    callback more-reviews();
+    // a star (1..5) on "Rate this app", or Edit on "Your review" (0: keep the stars it had)
+    callback rate(int);
+    callback post-rating();
+    callback reset-key();
 }
 
 // The pages over the tabs.
@@ -201,6 +242,7 @@ export global Pages {
     out property <int> library: 6;
     out property <int> settings: 7;
     out property <int> sideload: 8;
+    out property <int> reviews: 9;
 }
 
 global Glyphs {
@@ -212,6 +254,9 @@ global Glyphs {
     out property <image> refresh: @image-url("@neoui/icons/sys/refresh.svg");
     out property <image> download: @image-url("icons/download.svg");
     out property <image> open: @image-url("icons/open.svg");
+    out property <image> star: @image-url("@neoui/icons/sys/star.svg");
+    out property <image> star-fill: @image-url("icons/star_fill.svg");
+    out property <image> edit: @image-url("@neoui/icons/sys/edit.svg");
 }
 
 // ⋮ on the root pages (the `menu` board)
@@ -879,6 +924,311 @@ component StatSep inherits VerticalLayout {
     }
 }
 
+// The big rating, its stars and count, and the 5..1 bars (store-app, store-reviews).
+component RatingSummary inherits HorizontalLayout {
+    padding-left: 16 * Theme.dp;
+    padding-right: 16 * Theme.dp;
+    padding-top: 6 * Theme.dp;
+    padding-bottom: 16 * Theme.dp;
+    spacing: 24 * Theme.dp;
+    VerticalLayout {
+        alignment: center;
+        spacing: 4 * Theme.dp;
+        Text {
+            text: Store.app.rating > 0 ? Store.app.rating-text : "—";
+            color: Theme.text;
+            font-size: 40 * Theme.dp;
+            font-weight: 400;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Stars {
+                rating: Store.app.rating;
+                size: 12 * Theme.dp;
+            }
+        }
+        Text {
+            text: Store.app.count-text;
+            color: Theme.text-dim;
+            font-size: 12 * Theme.dp;
+            horizontal-alignment: center;
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 6 * Theme.dp;
+        for f[i] in Store.app.histogram: HorizontalLayout {
+            spacing: 8 * Theme.dp;
+            height: 14 * Theme.dp;
+            Text {
+                width: 8 * Theme.dp;
+                text: 5 - i;
+                color: Theme.text-secondary;
+                font-size: 11.5 * Theme.dp;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 6 * Theme.dp;
+                    border-radius: 3 * Theme.dp;
+                    background: #ffffff1f;
+                    Rectangle {
+                        x: 0;
+                        width: max(6 * Theme.dp * (f > 0 ? 1 : 0), parent.width * f);
+                        border-radius: 3 * Theme.dp;
+                        background: Colors.star;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Five stars to tap: `stars` filled, the rest outlined.
+component StarPicker inherits HorizontalLayout {
+    in property <int> stars;
+    in property <length> size: 40 * Theme.dp;
+    callback picked(int);
+    alignment: center;
+    spacing: 10 * Theme.dp;
+    for i in 5: Rectangle {
+        width: root.size + 8 * Theme.dp;
+        height: root.size + 8 * Theme.dp;
+        accessible-role: button;
+        accessible-label: @tr("{} stars", i + 1);
+        Glyph {
+            source: i < root.stars ? Glyphs.star-fill : Glyphs.star;
+            size: root.size;
+            colorize: i < root.stars ? Colors.star : Theme.text-dim;
+        }
+        TouchArea {
+            clicked => {
+                Kit.accept();
+                root.picked(i + 1);
+            }
+        }
+    }
+}
+
+// "Rate this app" under the bars, for an installed app the phone hasn't rated.
+component RateRow inherits VerticalLayout {
+    padding-left: 16 * Theme.dp;
+    padding-right: 16 * Theme.dp;
+    padding-bottom: 12 * Theme.dp;
+    spacing: 4 * Theme.dp;
+    Text {
+        text: @tr("Rate this app");
+        color: Theme.text;
+        font-size: 15 * Theme.dp;
+        font-weight: 500;
+    }
+    Text {
+        text: @tr("Public, anonymous · signed with this phone’s key");
+        color: Theme.text-dim;
+        font-size: 12.5 * Theme.dp;
+    }
+    StarPicker {
+        size: 32 * Theme.dp;
+        picked(n) => {
+            Store.rate(n);
+        }
+    }
+}
+
+// This phone's own rating (store-review-mine): the stars, the version and age, the text, Edit.
+component MineCard inherits HorizontalLayout {
+    padding-left: 12 * Theme.dp;
+    padding-right: 12 * Theme.dp;
+    padding-top: 6 * Theme.dp;
+    padding-bottom: 6 * Theme.dp;
+    Rectangle {
+        border-radius: 14 * Theme.dp;
+        background: Theme.card;
+        border-width: max(1px, Theme.dp);
+        border-color: Theme.accent.with-alpha(0.4);
+        height: box.preferred-height;
+        box := VerticalLayout {
+            padding: 14 * Theme.dp;
+            spacing: 8 * Theme.dp;
+            HorizontalLayout {
+                spacing: 8 * Theme.dp;
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Your review");
+                    color: Theme.text;
+                    font-size: 14 * Theme.dp;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if Store.mine-editable: Rectangle {
+                    width: 32 * Theme.dp;
+                    height: 24 * Theme.dp;
+                    accessible-role: button;
+                    accessible-label: @tr("Edit");
+                    Glyph {
+                        source: Glyphs.edit;
+                        size: 20 * Theme.dp;
+                        colorize: Theme.text-secondary;
+                    }
+                    TouchArea {
+                        clicked => {
+                            Kit.accept();
+                            Store.rate(0);
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8 * Theme.dp;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Stars {
+                        rating: Store.mine.stars;
+                        size: 14 * Theme.dp;
+                    }
+                }
+                Text {
+                    text: Store.mine.version + " · " + Store.mine.age;
+                    color: Theme.text-dim;
+                    font-size: 12 * Theme.dp;
+                    vertical-alignment: center;
+                }
+            }
+            if Store.mine.text != "": Text {
+                text: Store.mine.text;
+                color: Theme.text;
+                font-size: 14 * Theme.dp;
+                wrap: word-wrap;
+            }
+            Text {
+                text: Store.mine-editable ? @tr("Shown as “{}”. One review per app per phone; editing replaces it.", Store.mine.name) : @tr("Made with an earlier device key: it can’t be edited.");
+                color: Theme.text-dim;
+                font-size: 12 * Theme.dp;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// One review (store-reviews).
+component ReviewRow inherits Rectangle {
+    in property <ReviewItem> review;
+    height: col.preferred-height;
+    col := VerticalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-right: 16 * Theme.dp;
+        padding-top: 12 * Theme.dp;
+        padding-bottom: 12 * Theme.dp;
+        spacing: 6 * Theme.dp;
+        HorizontalLayout {
+            spacing: 10 * Theme.dp;
+            Rectangle {
+                width: 28 * Theme.dp;
+                height: 28 * Theme.dp;
+                border-radius: 14 * Theme.dp;
+                background: #2a2e35;
+                Text {
+                    text: root.review.initial;
+                    color: Theme.text-secondary;
+                    font-size: 12 * Theme.dp;
+                    font-weight: 700;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.review.name;
+                color: Theme.text;
+                font-size: 14 * Theme.dp;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.review.age;
+                color: Theme.text-dim;
+                font-size: 12 * Theme.dp;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8 * Theme.dp;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                Stars {
+                    rating: root.review.stars;
+                    size: 12 * Theme.dp;
+                }
+            }
+            Text {
+                text: root.review.version;
+                color: Theme.text-dim;
+                font-size: 11.5 * Theme.dp;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: root.review.text;
+            color: Theme.text;
+            font-size: 14 * Theme.dp;
+            wrap: word-wrap;
+        }
+    }
+    Rectangle {
+        x: 16 * Theme.dp;
+        y: parent.height - self.height;
+        width: parent.width - 16 * Theme.dp;
+        height: max(1px, Theme.dp / 2);
+        background: #ffffff12;
+    }
+}
+
+// Ratings and reviews (store-reviews, store-review-mine): the summary, the sort chips, this phone's review, the list.
+component ReviewsPage inherits NeoList {
+    VerticalLayout {
+        alignment: start;
+        RatingSummary { }
+        ChipRow {
+            chips: [@tr("Newest"), @tr("Highest"), @tr("Lowest")];
+            current: Store.review-sort;
+            picked(i) => {
+                Store.review-sort = i;
+                Store.review-sort-picked(i);
+            }
+        }
+        if Store.rated: MineCard { }
+        if Store.can-rate && !Store.rated: RateRow { }
+        for r in Store.reviews: ReviewRow {
+            review: r;
+        }
+        if Store.reviews.length == 0 && !Store.reviews-loading: Para {
+            text: @tr("No reviews yet. Ratings without text count in the stars above.");
+            color: Theme.text-dim;
+            font-size: 13 * Theme.dp;
+        }
+        if Store.reviews-loading: HorizontalLayout {
+            alignment: center;
+            padding: 16 * Theme.dp;
+            Spinner { }
+        }
+        if Store.reviews-more && !Store.reviews-loading: HorizontalLayout {
+            padding: 16 * Theme.dp;
+            Button {
+                horizontal-stretch: 1;
+                text: @tr("Show more");
+                primary: false;
+                clicked => {
+                    Store.more-reviews();
+                }
+            }
+        }
+    }
+}
+
 component AppPage inherits NeoList {
     VerticalLayout {
         alignment: start;
@@ -1022,67 +1372,16 @@ component AppPage inherits NeoList {
         }
         if Store.app.histogram.length == 5: Section {
             title: @tr("Ratings and reviews");
+            action: @tr("See all");
+            acted => {
+                Store.see-reviews();
+            }
         }
-        if Store.app.histogram.length == 5: HorizontalLayout {
-            padding-left: 16 * Theme.dp;
-            padding-right: 16 * Theme.dp;
-            padding-top: 6 * Theme.dp;
-            padding-bottom: 16 * Theme.dp;
-            spacing: 24 * Theme.dp;
-            VerticalLayout {
-                alignment: center;
-                spacing: 4 * Theme.dp;
-                Text {
-                    text: Store.app.rating > 0 ? Store.app.rating-text : "—";
-                    color: Theme.text;
-                    font-size: 40 * Theme.dp;
-                    font-weight: 400;
-                    horizontal-alignment: center;
-                }
-                HorizontalLayout {
-                    alignment: center;
-                    Stars {
-                        rating: Store.app.rating;
-                        size: 12 * Theme.dp;
-                    }
-                }
-                Text {
-                    text: Store.app.count-text;
-                    color: Theme.text-dim;
-                    font-size: 12 * Theme.dp;
-                    horizontal-alignment: center;
-                }
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                spacing: 6 * Theme.dp;
-                for f[i] in Store.app.histogram: HorizontalLayout {
-                    spacing: 8 * Theme.dp;
-                    height: 14 * Theme.dp;
-                    Text {
-                        width: 8 * Theme.dp;
-                        text: 5 - i;
-                        color: Theme.text-secondary;
-                        font-size: 11.5 * Theme.dp;
-                        vertical-alignment: center;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            height: 6 * Theme.dp;
-                            border-radius: 3 * Theme.dp;
-                            background: #ffffff1f;
-                            Rectangle {
-                                x: 0;
-                                width: max(6 * Theme.dp * (f > 0 ? 1 : 0), parent.width * f);
-                                border-radius: 3 * Theme.dp;
-                                background: Colors.star;
-                            }
-                        }
-                    }
-                }
-            }
+        if Store.app.histogram.length == 5: RatingSummary { }
+        if Store.can-rate && !Store.rated: RateRow { }
+        if Store.rated: MineCard { }
+        for r in Store.top-reviews: ReviewRow {
+            review: r;
         }
     }
 }
@@ -1243,6 +1542,21 @@ component SettingsPage inherits NeoList {
             title: @tr("Store server");
             subtitle: Store.server;
             divider: false;
+        }
+        SectionHeader {
+            text: @tr("Privacy");
+        }
+        ListRow {
+            title: @tr("Device key");
+            subtitle: Store.device-key == "" ? @tr("Not made yet") : @tr("Signs your ratings · {}", Store.device-key);
+        }
+        ListRow {
+            title: @tr("Reset device key");
+            subtitle: @tr("Your old ratings stay but can’t be edited");
+            divider: false;
+            clicked => {
+                Store.reset-key();
+            }
         }
     }
 }
@@ -1531,6 +1845,87 @@ component ConsentSheet inherits Sheet {
 }
 
 // A SIS's choices: language, drive, its text (sis-options).
+// Rate (store-rate): the stars, an optional review with its count, Cancel and Post.
+component RateSheet inherits Sheet {
+    title-start: true;
+    title-large: true;
+    HorizontalLayout {
+        padding-left: 20 * Theme.dp;
+        Text {
+            text: @tr("Public, anonymous · signed with this phone’s key");
+            color: Theme.text-dim;
+            font-size: 13 * Theme.dp;
+        }
+    }
+    StarPicker {
+        padding-top: 6 * Theme.dp;
+        padding-bottom: 10 * Theme.dp;
+        stars: Store.rate-stars;
+        picked(n) => {
+            Store.rate-stars = n;
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-right: 16 * Theme.dp;
+        VerticalLayout {
+            spacing: 6 * Theme.dp;
+            Text {
+                text: @tr("Review (optional)");
+                color: Theme.text-dim;
+                font-size: 12 * Theme.dp;
+            }
+            Rectangle {
+                height: 96 * Theme.dp;
+                border-radius: 12 * Theme.dp;
+                background: Theme.field;
+                border-width: max(1px, Theme.dp / 2);
+                border-color: field.has-focus ? Theme.accent : Theme.text-dim;
+                field := FieldInput {
+                    x: 12 * Theme.dp;
+                    y: 10 * Theme.dp;
+                    width: parent.width - 24 * Theme.dp;
+                    height: parent.height - 20 * Theme.dp;
+                    single-line: false;
+                    wrap: word-wrap;
+                    vertical-alignment: top;
+                    text <=> Store.rate-text;
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 20 * Theme.dp;
+        padding-top: 6 * Theme.dp;
+        Text {
+            text: @tr("{} / 500", Store.rate-text.character-count);
+            color: Store.rate-text.character-count > 500 ? Theme.danger : Theme.text-dim;
+            font-size: 12 * Theme.dp;
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16 * Theme.dp;
+        padding-right: 16 * Theme.dp;
+        padding-top: 12 * Theme.dp;
+        spacing: 10 * Theme.dp;
+        Button {
+            text: @tr("Cancel");
+            primary: false;
+            clicked => {
+                root.close();
+            }
+        }
+        Button {
+            horizontal-stretch: 1;
+            text: Store.posting ? @tr("Posting…") : @tr("Post");
+            enabled: Store.rate-stars > 0 && !Store.posting && Store.rate-text.character-count <= 500;
+            clicked => {
+                Store.post-rating();
+            }
+        }
+    }
+}
+
 component OptionsSheet inherits Sheet {
     title-start: true;
     dismissed => {
@@ -1735,7 +2130,7 @@ export component StoreApp inherits Window {
         }
         if !root.tabs && Store.page != Pages.search: Header {
             has-back: true;
-            title: Store.page == Pages.library ? @tr("Installed apps") : Store.page == Pages.settings ? @tr("Settings") : Store.page == Pages.app ? "" : Store.title;
+            title: Store.page == Pages.library ? @tr("Installed apps") : Store.page == Pages.settings ? @tr("Settings") : Store.page == Pages.reviews ? @tr("Ratings and reviews") : Store.page == Pages.app ? "" : Store.title;
             alt: Store.page == Pages.sideload;
             search: false;
             actions: Store.page == Pages.category ? [{ icon: Glyphs.filter, label: @tr("Filter") }] : Store.page == Pages.library ? [{ icon: Glyphs.sort, label: @tr("Sort") }] : Store.page == Pages.app ? [{ icon: Glyphs.share, label: @tr("Share") }] : [];
@@ -1779,6 +2174,7 @@ export component StoreApp inherits Window {
             if Store.page == Pages.library: LibraryPage { }
             if Store.page == Pages.settings: SettingsPage { }
             if Store.page == Pages.sideload: SideloadPage { }
+            if Store.page == Pages.reviews: ReviewsPage { }
         }
         if root.tabs: Footer {
             tabs: root.footer-tabs;
@@ -1802,5 +2198,12 @@ export component StoreApp inherits Window {
     OptionsSheet {
         title: @tr("{} setup", Store.pkg.name);
         open <=> Store.options-open;
+    }
+    // above the keyboard while its field is edited
+    RateSheet {
+        y: 0;
+        height: root.height - root.kb-h;
+        title: @tr("Rate {}", Store.app.name);
+        open <=> Store.rate-open;
     }
 }

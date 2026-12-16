@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,47 @@ func TestRatingChecks(t *testing.T) {
 		}
 	}
 	if len(repo.ratings) != 1 || repo.ratings[0].Text != "Nice\nreally" {
+		t.Fatalf("stored %+v", repo.ratings)
+	}
+}
+
+// TestRustRatingVector checks the body the phone's store-core signs (crates/store-core/tests/data/rating-vector.json,
+// made by its `vector_file_matches` test): the server takes it, a replay is refused and a changed signature is too.
+func TestRustRatingVector(t *testing.T) {
+	raw, err := os.ReadFile("../../../crates/store-core/tests/data/rating-vector.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vec struct {
+		App  string          `json:"app"`
+		Body json.RawMessage `json:"body"`
+	}
+	if err := json.Unmarshal(raw, &vec); err != nil {
+		t.Fatal(err)
+	}
+	var b ratingBody
+	if err := json.Unmarshal(vec.Body, &b); err != nil {
+		t.Fatal(err)
+	}
+	repo := &testRepo{}
+	s := &server{repo: repo, limits: newLimiter(), now: func() time.Time { return time.Unix(b.TS, 0) }}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/apps/{id}/rating", s.rate)
+	path := "/v1/apps/" + vec.App + "/rating"
+	if rec := post(t, mux, path, string(vec.Body), nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("phone's rating: %d %s", rec.Code, rec.Body)
+	}
+	if rec := post(t, mux, path, string(vec.Body), nil); rec.Code != http.StatusConflict {
+		t.Fatalf("replay: %d, want 409", rec.Code)
+	}
+	sig, _ := base64.StdEncoding.DecodeString(b.Sig)
+	sig[0] ^= 1 // same ts: the signature is checked before the replay
+	b.Sig = base64.StdEncoding.EncodeToString(sig)
+	forged, _ := json.Marshal(b)
+	if rec := post(t, mux, path, string(forged), nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("forged: %d, want 400", rec.Code)
+	}
+	if len(repo.ratings) != 1 || repo.ratings[0].Stars != 4 || repo.ratings[0].Text != "Runs great.\nSound \"works\" now." {
 		t.Fatalf("stored %+v", repo.ratings)
 	}
 }

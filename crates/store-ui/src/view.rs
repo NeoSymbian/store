@@ -9,9 +9,10 @@ use alloc::vec::Vec;
 use slint::{Color, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use store_core::catalog::Installed;
 use store_core::flow::Verified;
+use store_core::rating::{self, Rating, Review};
 use store_core::{Detail, Summary, text};
 
-use crate::{AppInfo, AppItem, CapItem, Package};
+use crate::{AppInfo, AppItem, CapItem, Package, ReviewItem};
 
 /// The glyphs of `Icons.get` (parts.slint).
 pub mod glyph {
@@ -335,6 +336,38 @@ pub fn language(code: &str) -> String {
     name.into()
 }
 
+/// A review's row; `now` (Unix seconds) gives its age.
+pub fn review_item(r: &Review, now: i64) -> ReviewItem {
+    ReviewItem {
+        name: format!("Device {}", r.device).into(),
+        initial: "D".into(),
+        stars: r.stars.into(),
+        version: version_tag(&r.version).into(),
+        age: rating::age(r.updated, now).into(),
+        text: r.text.as_str().into(),
+    }
+}
+
+/// This phone's own rating as "Your review": `short` is its key's `9C41`.
+pub fn mine_item(r: &Rating, short: &str, now: i64) -> ReviewItem {
+    ReviewItem {
+        name: format!("Device {short}").into(),
+        initial: "D".into(),
+        stars: r.stars.into(),
+        version: version_tag(&r.version).into(),
+        age: rating::age(r.ts, now).into(),
+        text: r.text.as_str().into(),
+    }
+}
+
+fn version_tag(v: &str) -> String {
+    if v.is_empty() {
+        String::new()
+    } else {
+        format!("v{v}")
+    }
+}
+
 /// The search page's category chips in rows of three (Slint has no flow layout).
 pub fn chip_rows(names: &[String]) -> ModelRc<ModelRc<SharedString>> {
     model(names.chunks(3).map(strings).collect())
@@ -378,5 +411,17 @@ mod tests {
         assert_eq!(title_case("tools"), "Tools");
         assert!(argb_image(&[0; 8], 3).is_none());
         assert!(argb_image(&[255, 1, 2, 3, 255, 4, 5, 6], 2).is_some());
+        let r = Review {
+            device: "3F2A".into(),
+            stars: 5,
+            version: "1.1.0".into(),
+            updated: 0,
+            ..Review::default()
+        };
+        let it = review_item(&r, 21 * 86_400);
+        assert_eq!(
+            (it.name.as_str(), it.version.as_str(), it.age.as_str()),
+            ("Device 3F2A", "v1.1.0", "3 w")
+        );
     }
 }

@@ -78,6 +78,8 @@ pub struct Detail {
     pub caps: Vec<String>,
     /// Stars 1..=5 counts.
     pub histogram: [u64; 5],
+    /// Up to three reviews the server picks (ST8).
+    pub top_reviews: Vec<crate::rating::Review>,
 }
 
 impl Detail {
@@ -205,6 +207,11 @@ pub fn parse_detail(body: &[u8], lang: &str) -> Option<Detail> {
         releases: v.arr("releases").iter().map(release).collect(),
         caps: v.strs("caps"),
         histogram,
+        top_reviews: v
+            .arr("top_reviews")
+            .iter()
+            .filter_map(crate::rating::Review::from_json)
+            .collect(),
         app,
     })
 }
