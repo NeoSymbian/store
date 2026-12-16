@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+//! inst-ipc 1.0: how NEOSTORE, Files, Settings and INSTCLI talk to NEOINST.EXE (0xE0009002), the only writer of
+//! `\sys\bin` (docs apps/store.md, "inst-ipc 1.0"). Text replies are `key=value` lines, UTF-8.
+#![no_std]
+
+/// The server's name (`RSessionBase::CreateSession`).
+pub const NAME: &str = "NeoInst";
+/// Major, minor, build: a client with another major is refused.
+pub const VERSION: (u8, u8, u16) = (1, 0, 0);
+/// NEOINST's SID: neoui accepts `REGISTER`/`UNREGISTER` only from it (ST4).
+pub const SID: u32 = 0xE000_9002;
+
+/// The opcodes (`RMessage2::Function`).
+pub mod op {
+    /// 0: package path (desc8, UTF-8). 1: reply buffer (desc8): the package summary as `key=value` lines
+    /// (`uid`, `name`, `vendor`, `version`, `kind` sis|npk, `caps`, `signer` store|sideload|none, `size`, and one
+    /// `problem=` line per reason it can't be installed). Completes with the summary's length, or `KErrOverflow`
+    /// (-9) with nothing written when the buffer is too small; retry with a bigger one.
+    pub const VERIFY: i32 = 1;
+    /// 0: package path. 1: drive letter (int, b'C' or b'E'). 2: granted capabilities (int, a TCapabilitySet bit
+    /// mask the user agreed to). 3: flags (int, [`super::flag`]). Completes with a job id (> 0) or an error.
+    pub const INSTALL: i32 = 2;
+    /// 0: job id. Async: completes on the next change with `phase << 8 | percent` ([`super::phase`]), or the
+    /// job's error (< 0) when it failed. `phase::DONE` ends the job.
+    pub const WATCH: i32 = 3;
+    /// 0: package UID (int). Completes with a job id.
+    pub const UNINSTALL: i32 = 4;
+    /// 0: reply buffer (desc8): one line per installed package, `uid=… name=… version=… drive=… size=… source=…`
+    /// separated by `\n`. Completes with the length or `KErrOverflow` like VERIFY.
+    pub const LIST: i32 = 5;
+    /// 0: job id. Stops a job that hasn't started copying; a copying job finishes or rolls back.
+    pub const CANCEL: i32 = 6;
+}
+
+/// INSTALL flags.
+pub mod flag {
+    /// Install even without the store's signature (a side-load): user capabilities only (NS07).
+    pub const ALLOW_SIDELOAD: u32 = 1;
+}
+
+/// WATCH phases.
+pub mod phase {
+    pub const VERIFYING: u8 = 1;
+    pub const STAGING: u8 = 2;
+    pub const COPYING: u8 = 3;
+    pub const REGISTERING: u8 = 4;
+    pub const DONE: u8 = 5;
+    pub const ROLLING_BACK: u8 = 6;
+}

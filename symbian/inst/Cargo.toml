@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "neoinst"
+description = "NEOINST.EXE: the installer server, the only writer of \\sys\\bin (NeoStore ST6)"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+
+[dependencies]
+e32.workspace = true
+sis.workspace = true
+inst-core.workspace = true
+inst-ipc.workspace = true

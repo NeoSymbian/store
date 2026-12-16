@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "inst-client"
+description = "inst-ipc 1.0 client for NEOSTORE, Files, Settings and INSTCLI (NeoStore ST6)"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+test = false
+
+[dependencies]
+e32.workspace = true
+inst-ipc.workspace = true
