@@ -12,7 +12,8 @@ use crate::approval::Approval;
 use crate::e32hdr;
 use crate::fs::Fs;
 use crate::record::{Record, list};
-use crate::{CAP_NAMES, Install, Meta, Op, RUN_UNINSTALL, Result, Source, USER_CAPS};
+use crate::rom::rom_stub;
+use crate::{CAP_NAMES, Install, Kind, Meta, Op, RUN_UNINSTALL, Result, Source, USER_CAPS};
 
 /// AppArc's registration import folder and the startup list's: the two shared `\private` folders a package may use.
 const SHARED_PRIVATE: [&str; 2] = [
@@ -57,6 +58,8 @@ pub struct Plan {
     pub sids: Vec<u32>,
     /// The installed version of this UID (upgrade, patch).
     pub old: Option<Record>,
+    /// The `.npk`'s build code, kept in the record (0: none).
+    pub code: u64,
     /// Why it can't be installed; empty = it can.
     pub problems: Vec<Problem>,
 }
@@ -90,6 +93,20 @@ pub enum Problem {
     NoBase,
     /// A patch that would replace the installed package's file.
     PatchOverwrites(String),
+    /// The ROM has this package (a system app): only a store-approved `.npk` signed by a system key may update it.
+    SystemOnly,
+    /// A system app's update goes on C: only.
+    SystemDrive,
+    /// A system app's update must have a higher code than the ROM's and the installed update's.
+    NotNewer,
+}
+
+/// What NEOINST knows of an `.npk` beyond [`Meta`] (NS18): its build code, and whether its developer key (the
+/// `META/SIGNATURE` key) is one of the system keys built into NEOINST.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SystemUpdate {
+    pub code: u64,
+    pub system_key: bool,
 }
 
 impl fmt::Display for Problem {
@@ -131,6 +148,13 @@ impl fmt::Display for Problem {
             Problem::Downgrade => f.write_str("a newer version is installed"),
             Problem::NoBase => f.write_str("the package it updates is not installed"),
             Problem::PatchOverwrites(p) => write!(f, "the patch would replace {p}"),
+            Problem::SystemOnly => {
+                f.write_str("a built-in app: only NeoStore's system updates replace it")
+            }
+            Problem::SystemDrive => {
+                f.write_str("built-in apps update on the phone's memory (C:) only")
+            }
+            Problem::NotNewer => f.write_str("this build of the built-in app is not newer"),
         }
     }
 }
@@ -202,13 +226,54 @@ pub fn plan(
     approval: Option<&Approval>,
     force: bool,
 ) -> Result<Plan> {
+    plan_system(src, fs, drive, granted, approval, force, None)
+}
+
+/// [`plan`] for an `.npk` (`system`: its code and whether a system key signed it). A package the ROM has (a ROM stub,
+/// NS18) is a system app: an update may replace the stub's `Z:\sys\bin` files only if it is a store-approved `.npk`
+/// signed by a system key, goes on C:, has a higher code than the ROM and the installed update, and its EXEs stay
+/// within the stub's capabilities.
+pub fn plan_system(
+    src: &mut dyn Source,
+    fs: &mut dyn Fs,
+    drive: u8,
+    granted: u64,
+    approval: Option<&Approval>,
+    force: bool,
+    system: Option<SystemUpdate>,
+) -> Result<Plan> {
     let drive = drive.to_ascii_uppercase();
     let meta = src.meta().clone();
     let items = src.items().to_vec();
     let records = list(fs)?;
     let old = records.iter().find(|r| r.uid == meta.uid).cloned();
+    let stub = rom_stub(fs, meta.uid)?;
+    // a system update: the ROM has the package, and the store and a system key vouch for this build
+    let sys = stub.as_ref().and_then(|s| {
+        system
+            .filter(|u| u.system_key && approval.is_some() && meta.kind == Kind::Npk)
+            .map(|u| (s, u))
+    });
+    let mut system_problems = Vec::new();
+    match (&stub, sys) {
+        (Some(_), None) => system_problems.push(Problem::SystemOnly),
+        (Some(_), Some((s, u))) => {
+            if drive != b'C' {
+                system_problems.push(Problem::SystemDrive);
+            }
+            if u.code <= old.as_ref().map_or(0, |o| o.code).max(s.code) {
+                system_problems.push(Problem::NotNewer);
+            }
+        }
+        (None, _) => {}
+    }
     let mut p = Plan {
-        caps: (granted & USER_CAPS) | approval.map_or(0, |a| a.system_caps & !USER_CAPS),
+        // a system update's EXEs may have the ROM's capabilities, no more (the stub's ceiling)
+        caps: match sys {
+            Some((s, _)) => s.caps,
+            None => (granted & USER_CAPS) | approval.map_or(0, |a| a.system_caps & !USER_CAPS),
+        },
+        code: system.map_or(0, |u| u.code),
         meta,
         drive,
         store: approval.is_some(),
@@ -221,7 +286,7 @@ pub fn plan(
         nulls: Vec::new(),
         sids: Vec::new(),
         old,
-        problems: Vec::new(),
+        problems: system_problems,
     };
     let problems = &mut p.problems;
     match (&p.old, p.meta.install) {
@@ -265,7 +330,8 @@ pub fn plan(
         }
         if class == Class::SysBin {
             let name = &path[path.rfind('\\').unwrap() + 1..];
-            if fs.exists(&format!("Z:\\sys\\bin\\{name}")) {
+            if fs.exists(&format!("Z:\\sys\\bin\\{name}")) && !sys.is_some_and(|(s, _)| s.has(name))
+            {
                 problems.push(Problem::Eclipses(path.clone()));
             }
             let Some(h) = e32hdr::parse(&src.read(it.index)?) else {
@@ -448,7 +514,7 @@ pub(crate) mod tests {
         e32hdr::image(e32hdr::UID1_EXE, sid, 0, caps)
     }
 
-    fn approval(caps: u64) -> Approval {
+    pub(crate) fn approval(caps: u64) -> Approval {
         Approval {
             release_id: 1,
             app_id: "a".into(),

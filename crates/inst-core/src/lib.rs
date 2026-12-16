@@ -16,15 +16,17 @@ pub mod e32hdr;
 pub mod fs;
 mod plan;
 mod record;
+pub mod rom;
 mod txn;
 
 pub use approval::{
     APPROVALS, Approval, check_record, find_approval, sha256, verify_approval, verify_index,
 };
 pub use fs::{Fs, MemFs};
-pub use plan::{Copy, Plan, Problem, plan};
+pub use plan::{Copy, Plan, Problem, SystemUpdate, plan, plan_system};
 pub use record::{Record, list, read_record, sid_file, sid_present};
-pub use txn::{Recovery, apply, recover, uninstall};
+pub use rom::{ROM_STUBS, RomStub, rom_stub, rom_stubs};
+pub use txn::{Recovery, apply, reconcile, recover, remove_update, uninstall};
 
 /// What a package says about itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
