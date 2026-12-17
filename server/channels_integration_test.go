@@ -252,6 +252,13 @@ func checkSystemChannels(t *testing.T, ctx context.Context, repo *db.DB, blobs *
 	if got := sourced(clock("0.1.41", 2612171000), "", "", 201); got.App != "clock" || got.Status != "approved" {
 		t.Fatalf("second built-in release %+v", got)
 	}
+	// a build that died mid-upload left a draft: the next build drops it instead of hitting the open-draft rule
+	if _, err := workflow.CreateDraft(ctx, owner, "system-owner", "clock"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sourced(clock("0.1.42", 2612171010), "", "", 201); got.Status != "approved" {
+		t.Fatalf("built-in release over a stale draft %+v", got)
+	}
 
 	// Another developer's unknown key still needs a console listing first.
 	otherKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x53}, 32))
