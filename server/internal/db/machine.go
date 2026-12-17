@@ -111,7 +111,7 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 		return result, err
 	}
 	var owner int64
-	var login, licence string
+	var login, licence, category string
 	listed := true
 	err = pgx.BeginFunc(ctx, w.db.pool, func(tx pgx.Tx) error {
 		var err error
@@ -127,9 +127,9 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, `SELECT a.id, a.licence FROM apps a
+		err = tx.QueryRow(ctx, `SELECT a.id, a.licence, COALESCE(a.category_id, '') FROM apps a
 			JOIN st2_app_owners o ON o.app_id = a.id AND o.developer_id = a.developer_id
-			WHERE a.app_key = $1 AND o.github_id = $2`, release.Key, owner).Scan(&result.App, &licence)
+			WHERE a.app_key = $1 AND o.github_id = $2`, release.Key, owner).Scan(&result.App, &licence, &category)
 		if errors.Is(err, pgx.ErrNoRows) && owner == system && release.UID >= npk.SystemFirstUID && release.UID <= npk.SystemLastUID {
 			listed = false // a system app's first release makes its listing (ST16)
 			return nil
@@ -150,6 +150,19 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 		result.App, licence = release.Key, source.Licence
 	}
 
+	if listed && owner == system && category == SystemCategory {
+		// a build that died mid-upload leaves its draft, and an open draft blocks the next one; built-in apps take
+		// builds only (no console drafts), so the leftover is dropped
+		var stale int64
+		err := w.db.pool.QueryRow(ctx, `SELECT id FROM st2_submissions WHERE owner_id = $1 AND slug = $2 AND status = 'draft'`,
+			owner, result.App).Scan(&stale)
+		if err == nil {
+			err = w.Discard(ctx, owner, stale)
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return result, err
+		}
+	}
 	id, err := w.CreateDraft(ctx, owner, login, result.App)
 	if err != nil {
 		return result, err
