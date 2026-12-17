@@ -47,7 +47,10 @@
   <p class="nav-group">Admin</p>
   <a href="/console/review" {{if eq .Nav "queue"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-flag"/></svg>Review queue</a>
   <a href="/console/developers" {{if eq .Nav "developers"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-user"/></svg>Developers</a>
-  {{if .Owner}}<a href="/console/dev" {{if eq .Nav "dev"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-refresh"/></svg>Dev releases</a>{{end}}
+  <a href="/console/app-reports" {{if eq .Nav "app-reports"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-flag"/></svg>App reports</a>
+  <a href="/console/hidden" {{if eq .Nav "hidden"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-flag"/></svg>Hidden apps</a>
+  {{if .Owner}}<a href="/console/dev" {{if eq .Nav "dev"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-refresh"/></svg>Dev releases</a>
+  <a href="/console/grades" {{if eq .Nav "grades"}}aria-current="page"{{end}}><svg class="ic" aria-hidden="true"><use href="#g-star"/></svg>Grades</a>{{end}}
   {{end}}
 </nav>
 {{end}}

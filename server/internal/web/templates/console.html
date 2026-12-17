@@ -490,3 +490,41 @@
 </section>
 {{template "foot" .}}
 {{end}}
+
+{{define "hidden"}}
+{{template "head" .}}
+<div class="page-head"><div><h1>Hidden apps</h1><p class="muted">A hidden app is out of every index, search and download, and catalogue imports keep it hidden (NS23). Hide one when a rights holder asks for removal.</p></div></div>
+<section class="panel stack">
+  <form class="row" method="post" action="/console/hidden">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="hide">
+    <label><span>App</span><input name="app" required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="64"></label>
+    <label><span>Note</span><input name="note" maxlength="500" placeholder="e.g. NSR-ABC123, rights request"></label>
+    <button class="button">Hide</button>
+  </form>
+  {{if .Data}}<div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">App</th><th scope="col"></th></tr></thead>
+    <tbody>{{range .Data}}<tr><td><strong>{{.}}</strong></td>
+      <td class="end"><form method="post" action="/console/hidden"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="show"><input type="hidden" name="app" value="{{.}}"><button class="button secondary">List again</button></form></td>
+    </tr>{{end}}</tbody>
+  </table></div>{{else}}<p class="muted">No app is hidden.</p>{{end}}
+</section>
+{{template "foot" .}}
+{{end}}
+
+{{define "grades"}}
+{{template "head" .}}
+<div class="page-head"><div><h1>Grades</h1><p class="muted">Grades proposed by a Pixel run for classic releases (NS24): A works well, B works with issues, C starts but is unusable, D fails at start. Approving a grade below B takes a Stable release back to Dev.</p></div></div>
+<section class="panel">
+  {{if .Data}}<div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">App</th><th scope="col">Version</th><th scope="col">Channel</th><th scope="col">Now</th><th scope="col">Proposed</th><th scope="col">Issues</th><th scope="col">Source</th><th scope="col"></th></tr></thead>
+    <tbody>{{range .Data}}<tr>
+      <td><a href="/apps/{{.App}}"><strong>{{.App}}</strong></a></td><td>{{.Version}}</td><td>{{.Channel}}</td>
+      <td>{{with .Before}}{{.Grade}}{{else}}—{{end}}</td><td><strong>{{.Proposed.Grade}}</strong></td>
+      <td>{{range .Proposed.Issues}}<p>{{.}}</p>{{end}}</td><td>{{.Source}}</td>
+      <td class="end"><form class="row" method="post" action="/console/grades/{{.ID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <button class="button" name="decision" value="approve">Approve</button><button class="button secondary" name="decision" value="reject">Reject</button></form></td>
+    </tr>{{end}}</tbody>
+  </table></div>{{else}}<p class="muted">No grade is waiting. A regrade run proposes them with <code>neostore admin compat --propose</code>.</p>{{end}}
+</section>
+{{template "foot" .}}
+{{end}}

@@ -1,0 +1,93 @@
+{{define "report-form"}}
+{{template "head" .}}
+{{with .Data}}
+<p><a href="/apps/{{.App}}">← {{.Name}}</a></p>
+<h1>Report {{if .Name}}{{.Name}}{{else}}{{.App}}{{end}}</h1>
+<p class="muted">NeoStore is a non-commercial, community store. Tell us what is wrong; you get a tracker and a link to follow the report. A rights holder asking for removal: choose the first kind and give an email address so we can reply.</p>
+{{if .Problem}}<p class="status rejected" role="alert">{{.Problem}}</p>{{end}}
+<form class="panel stack" method="post" action="/apps/{{.App}}/report">
+  <fieldset class="stack"><legend>What is it about?</legend>
+  {{range .Kinds}}<label class="row"><input type="radio" name="kind" value="{{.}}" required {{if eq . $.Data.Kind}}checked{{end}}> {{index $.Data.KindNames .}}</label>{{end}}
+  </fieldset>
+  <label class="stack"><span>Details</span><textarea name="text" required maxlength="5000" rows="8">{{.Text}}</textarea></label>
+  <label class="stack"><span>Your name or organisation (optional)</span><input name="name" maxlength="200" value="{{.Name}}" autocomplete="name"></label>
+  <label class="stack"><span>Email (needed for a rights request; we only use it for this report)</span><input type="email" name="email" maxlength="254" value="{{.Email}}" autocomplete="email"></label>
+  <label class="honeypot" aria-hidden="true">Leave empty <input name="website" tabindex="-1" autocomplete="off"></label>
+  <button class="button">Send report</button>
+</form>
+{{end}}
+{{template "foot" .}}
+{{end}}
+
+{{define "report-thread"}}
+<section class="panel stack" aria-label="Messages">
+{{range .Messages}}
+  <article class="review-item stack">
+    <p class="muted">{{if eq .Author "store"}}NeoStore{{else}}You{{end}} · {{.Via}} · {{.Created.Format "2006-01-02 15:04"}}</p>
+    <p class="prose">{{.Body}}</p>
+  </article>
+{{end}}
+</section>
+{{end}}
+
+{{define "report-status"}}
+{{template "head" .}}
+{{with .Data}}
+<h1>Report {{.Report.Tracker}}</h1>
+<p>About <a href="/apps/{{.Report.App}}">{{.Report.App}}</a> · {{index .KindNames .Report.Kind}} · status <span class="status">{{.Report.Status}}</span> · updated {{.Report.Updated.Format "2006-01-02"}}</p>
+<p class="muted">Keep this link: it is the only way to see the report without the mail.</p>
+{{template "report-thread" .Report}}
+<form class="panel stack" method="post" action="/r/{{.Report.Tracker}}">
+  <input type="hidden" name="t" value="{{.Token}}">
+  <label class="stack"><span>Add to the report</span><textarea name="text" required maxlength="5000" rows="5"></textarea></label>
+  <button class="button">Send</button>
+</form>
+{{end}}
+{{template "foot" .}}
+{{end}}
+
+{{define "app-reports"}}
+{{template "head" .}}
+<div class="page-head">
+  <div><h1>App reports</h1><p class="muted">Reports on apps from phones and the website (NS23). Replies are mailed to the requester. Hide a listing for a rights request.</p></div>
+  <form class="row" method="get" action="/console/app-reports">
+    <label><span>Status</span><select name="status"><option value="">All</option>{{range .Data.Statuses}}<option {{if eq . $.Data.Status}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label><span>Kind</span><select name="kind"><option value="">All</option>{{range .Data.Kinds}}<option value="{{.}}" {{if eq . $.Data.Kind}}selected{{end}}>{{index $.Data.KindNames .}}</option>{{end}}</select></label>
+    <button class="button secondary">Show</button>
+  </form>
+</div>
+<section class="panel">
+  {{if .Data.Reports}}<div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">Tracker</th><th scope="col">App</th><th scope="col">Kind</th><th scope="col">From</th><th scope="col">Status</th><th scope="col">Updated</th></tr></thead>
+    <tbody>{{range .Data.Reports}}<tr>
+      <td><a href="/console/app-reports/{{.Tracker}}"><strong>{{.Tracker}}</strong></a></td><td>{{.App}}</td><td>{{index $.Data.KindNames .Kind}}</td>
+      <td>{{if .Name}}{{.Name}} {{end}}{{if .Email}}&lt;{{.Email}}&gt;{{else}}<span class="muted">{{.Via}}, no email</span>{{end}}</td>
+      <td>{{.Status}}</td><td>{{.Updated.Format "2006-01-02 15:04"}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>{{else}}<p class="muted">No reports.</p>{{end}}
+</section>
+{{template "foot" .}}
+{{end}}
+
+{{define "app-report"}}
+{{template "head" .}}
+{{with .Data.Report}}
+<p><a href="/console/app-reports">← App reports</a></p>
+<h1>{{.Tracker}}</h1>
+<p><a href="/apps/{{.App}}">{{.App}}</a> · {{index $.Data.KindNames .Kind}} · from {{.Via}}{{if .Name}} · {{.Name}}{{end}}{{if .Email}} &lt;{{.Email}}&gt;{{else}} · no email{{end}} · status <strong>{{.Status}}</strong></p>
+{{template "report-thread" .}}
+<form class="panel stack" method="post" action="/console/app-reports/{{.Tracker}}">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <label class="stack"><span>Reply {{if .Email}}(mailed to the requester){{else}}(shown on the status page only){{end}}</span><textarea name="text" maxlength="5000" rows="5"></textarea></label>
+  <label><span>Status</span><select name="status">{{range $s := $.Data.Statuses}}<option {{if eq $s $.Data.Report.Status}}selected{{end}}>{{$s}}</option>{{end}}</select></label>
+  <button class="button">Save</button>
+</form>
+{{if eq .Kind "rights"}}<form class="panel row" method="post" action="/console/hidden">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="hide"><input type="hidden" name="app" value="{{.App}}">
+  <input type="hidden" name="note" value="{{.Tracker}}"><input type="hidden" name="return" value="/console/app-reports/{{.Tracker}}">
+  <p>A rights request: hiding takes <strong>{{.App}}</strong> out of every index and download. Then set the status to hidden and reply.</p>
+  <button class="button">Hide {{.App}}</button>
+</form>{{end}}
+{{end}}
+{{template "foot" .}}
+{{end}}

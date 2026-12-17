@@ -283,6 +283,7 @@ func TestCatalogueStack(t *testing.T) {
 	checkWebPublication(t, ctx, repo, blobs, privateKey)
 	checkNPKAndRatings(t, ctx, repo, blobs, privateKey)
 	checkSystemChannels(t, ctx, repo, blobs, privateKey)
+	checkClassicCatalogue(t, ctx, repo, blobs, privateKey)
 }
 
 // Use the real catalogue bucket for readiness, then send writes to a bucket

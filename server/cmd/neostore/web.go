@@ -20,6 +20,8 @@ import (
 	"github.com/NeoSymbian/store/server/internal/auth"
 	"github.com/NeoSymbian/store/server/internal/blob"
 	"github.com/NeoSymbian/store/server/internal/db"
+	"github.com/NeoSymbian/store/server/internal/mail"
+	"github.com/NeoSymbian/store/server/internal/reports"
 	"github.com/NeoSymbian/store/server/internal/web"
 )
 
@@ -28,7 +30,6 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 	if err != nil {
 		return nil, err
 	}
-	phone := api.New(repo, images, signingKey, api.Options{TrustCFConnectingIP: trustCF})
 	public, err := webEnabled("STORE_WEB_ENABLED")
 	if err != nil {
 		return nil, err
@@ -38,19 +39,27 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 		return nil, err
 	}
 	if !public && !console {
-		return phone, nil
+		return api.New(repo, images, signingKey, api.Options{TrustCFConnectingIP: trustCF}), nil
 	}
 	origin, err := url.Parse(os.Getenv("STORE_WEB_ORIGIN"))
 	if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
 		origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" {
 		return nil, errors.New("STORE_WEB_ORIGIN must be an HTTPS origin without a path")
 	}
+	var desk *reports.Desk
+	if public {
+		desk = reportDesk(repo, origin.String())
+	}
+	phone := api.New(repo, images, signingKey, api.Options{TrustCFConnectingIP: trustCF, Reports: desk})
 
 	var workflow web.Workflow
 	if console {
 		workflow = db.NewWorkflow(repo, images, signingKey)
 	}
 	site := web.New(repo, workflow)
+	if desk != nil {
+		site.WithReports(desk, repo)
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/", phone)
 	assets := http.NewServeMux()
@@ -64,6 +73,11 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 	if public {
 		mux.Handle("GET /{$}", webSurface)
 		mux.Handle("GET /apps/{slug}", webSurface)
+		mux.Handle("GET /apps/{slug}/report", webSurface)
+		mux.Handle("POST /apps/{slug}/report", webSurface)
+		mux.Handle("GET /r/{tracker}", webSurface)
+		mux.Handle("POST /r/{tracker}", webSurface)
+		mux.Handle("POST /hooks/mail", http.HandlerFunc(desk.Inbound))
 	}
 	if console {
 		edgeSecret := os.Getenv("STORE_WEB_EDGE_SECRET")
@@ -98,6 +112,17 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 		mux.Handle("POST /v1/dev/releases", site.MachineUpload(time.Now))
 	}
 	return mux, nil
+}
+
+// reportDesk is NS23's: mail through Postmark when STORE_MAIL_TOKEN is set (else reports work without mail), replies
+// to STORE_MAIL_INBOUND+<tracker>, Postmark's inbound webhook guarded by STORE_MAIL_INBOUND_SECRET (basic auth).
+func reportDesk(repo *db.DB, origin string) *reports.Desk {
+	var sender mail.Sender = mail.Off{}
+	if token := os.Getenv("STORE_MAIL_TOKEN"); token != "" {
+		sender = mail.Postmark{Token: token, From: os.Getenv("STORE_MAIL_FROM")}
+	}
+	return &reports.Desk{Store: repo, Mail: sender, Origin: origin, AdminEmail: os.Getenv("STORE_MAIL_ADMIN"),
+		InboundAddress: os.Getenv("STORE_MAIL_INBOUND"), InboundSecret: os.Getenv("STORE_MAIL_INBOUND_SECRET")}
 }
 
 func servePublicHTTPS(origin *url.URL, next http.Handler) http.Handler {

@@ -163,6 +163,8 @@ func (s *Site) RegisterConsole(mux *http.ServeMux, login *auth.Auth) {
 	mux.Handle("POST /console/developers/{id}/admin", login.Owner(http.HandlerFunc(s.setAdmin)))
 	mux.Handle("GET /console/dev", login.Owner(http.HandlerFunc(s.devReleases)))
 	mux.Handle("POST /console/dev/promote", login.Owner(http.HandlerFunc(s.promote)))
+	s.registerClassic(mux, login)
+	s.registerReportConsole(mux, login)
 }
 
 // consolePage fills the page chrome; nav names the sidebar item to mark as current.
@@ -498,6 +500,7 @@ func difference(left, right []string) []string {
 }
 
 func consoleError(w http.ResponseWriter, r *http.Request, err error) {
+	err = db.GradeRefusal(err)
 	status := reviewStatus(err)
 	if status == http.StatusInternalServerError {
 		slog.Error("Store console request failed", "error", err)

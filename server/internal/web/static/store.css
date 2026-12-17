@@ -209,3 +209,10 @@ details > :not(summary) { margin-block-start: 10px; }
 .review-item.row { justify-content: space-between; align-items: flex-start; }
 .app-cell a { color: var(--ink); text-decoration: none; }
 .app-cell a:hover { color: var(--link-hover); text-decoration: underline; }
+
+/* ST20: the report form's honeypot and the classic grade badge (NS23, NS24). */
+.honeypot { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.grade { font-weight: 600; }
+.grade-A { color: #1a7f37; }
+.grade-B { color: #9a6700; }
+.grade-C, .grade-D { color: #cf222e; }
