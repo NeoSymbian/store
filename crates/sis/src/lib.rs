@@ -436,7 +436,9 @@ impl Parser<'_, '_> {
             _ => None, // makesis writes an empty blob for FN entries
         };
         let op = match r.u32()? {
-            1 => FileOp::Install,
+            // Some makesis builds wrote 0 (seen on language .rsc files); the 2010 installer copies every file that
+            // isn't FN (installationplanner.cpp, PlanFileL), so 0 installs like 1.
+            0 | 1 => FileOp::Install,
             2 => FileOp::Run,
             4 => FileOp::Text,
             8 => FileOp::Null,
