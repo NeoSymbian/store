@@ -78,12 +78,20 @@
   </section>
   {{end}}
   {{end}}
-  {{if or .Data.Text.Description .Data.App.Licence .Data.App.SourceURL}}
+  {{with .Data.Newest}}{{if .Notes}}
+  <section class="panel stack">
+    <h2>What's new</h2>
+    <p class="muted">Version {{.Version}}</p>
+    <p class="prose">{{.Notes}}</p>
+  </section>
+  {{end}}{{end}}
+  {{if or .Data.Text.Description .Data.App.Licence .Data.App.SourceURL .Data.Source}}
   <section class="panel stack">
     <h2>About</h2>
     {{if .Data.Text.Description}}<p class="prose">{{.Data.Text.Description}}</p>{{end}}
     {{if .Data.App.Licence}}<p>Licence <span class="muted">{{.Data.App.Licence}}</span></p>{{end}}
     {{if .Data.App.SourceURL}}<p><a href="{{.Data.App.SourceURL}}" rel="noreferrer">Source project</a></p>{{end}}
+    {{with .Data.Source}}<p><a href="{{.}}" rel="noreferrer">Source of version {{$.Data.Newest.Version}}</a>{{if not $.Data.Newest.SourceVerified}} <span class="muted">· not verified</span>{{end}}</p>{{end}}
   </section>
   {{end}}
   <section class="panel stack">

@@ -25,6 +25,7 @@ const (
 	maxUpdatesBody = 64 << 10
 	maxInstalled   = 500
 	maxReviewText  = 2000
+	maxTestCodes   = 16
 	clockSkew      = 10 * time.Minute
 )
 
@@ -183,6 +184,9 @@ func (s *server) updates(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "abi must be a known ABI, device a code name, channel stable or dev, protocol MAJOR.MINOR, and installed at most 500 pairs")
 		return
 	}
+	if t.Tests, ok = s.tests(w, r); !ok {
+		return
+	}
 	updates, err := s.repo.Updates(r.Context(), t, body.Installed)
 	for i := range updates {
 		updates[i].Capabilities = array(updates[i].Capabilities)
@@ -191,6 +195,41 @@ func (s *server) updates(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeResult(w, array(updates), err)
+}
+
+// TestsHeader carries the phone's invite codes, comma-separated (ST19): their apps' Dev releases show on any channel.
+const TestsHeader = "X-Neo-Tests"
+
+var testCode = regexp.MustCompile(`^[ABCDEFGHJKMNPQRSTUVWXYZ2-9]{8}$`)
+
+// tests resolves X-Neo-Tests to the apps of its valid codes. Malformed, unknown, expired and revoked codes are
+// ignored alike; more than 16 codes are refused (400).
+func (s *server) tests(w http.ResponseWriter, r *http.Request) ([]string, bool) {
+	var codes []string
+	sent := 0
+	for _, value := range r.Header.Values(TestsHeader) {
+		for code := range strings.SplitSeq(value, ",") {
+			if code = strings.ToUpper(strings.TrimSpace(code)); code == "" {
+				continue
+			}
+			if sent++; sent > maxTestCodes {
+				writeError(w, http.StatusBadRequest, TestsHeader+" carries at most 16 codes")
+				return nil, false
+			}
+			if testCode.MatchString(code) && !slices.Contains(codes, code) {
+				codes = append(codes, code)
+			}
+		}
+	}
+	if len(codes) == 0 {
+		return nil, true
+	}
+	apps, err := s.repo.TestApps(r.Context(), codes)
+	if err != nil {
+		writeFailure(w, err)
+		return nil, false
+	}
+	return apps, true
 }
 
 // decode applies the per-address rate limit and reads one bounded JSON object with no unknown fields.

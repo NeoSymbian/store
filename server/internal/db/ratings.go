@@ -239,7 +239,7 @@ func (d *DB) SetRatingHidden(ctx context.Context, adminID int64, appID string, k
 }
 
 // Updates returns, for each installed (uid, code), the newest approved release with a greater code that this ABI and
-// device can run.
+// device can run, on the target's channel and for t.Tests also their Dev releases (ST19).
 func (d *DB) Updates(ctx context.Context, t catalog.Target, installed []catalog.Installed) ([]catalog.Update, error) {
 	updates := []catalog.Update{}
 	if len(installed) == 0 {
@@ -260,9 +260,9 @@ func (d *DB) Updates(ctx context.Context, t catalog.Target, installed []catalog.
 		FROM releases r JOIN apps a ON a.id = r.app_id JOIN package_blobs b ON b.sha256 = r.sha256
 		WHERE a.status = 'listed' AND r.status = 'approved' AND a.package_uid = ANY ($1) AND r.abi = $2
 		  AND ($3 = '' OR cardinality(r.devices) = 0 OR $3 = ANY (r.devices))
-		  AND (r.channel = 'stable' OR $4 = 'dev')
+		  AND (r.channel = 'stable' OR dev_visible(a.id, $4, $6))
 		  AND ($5::integer[] IS NULL OR r.min_protocol IS NULL OR r.min_protocol <= $5)
-		ORDER BY a.id, r.code DESC`, uids, t.ABI, t.Device, channel(t.Channel), t.Protocol)
+		ORDER BY a.id, r.code DESC`, uids, t.ABI, t.Device, channel(t.Channel), t.Protocol, tests(t.Tests))
 	if err != nil {
 		return nil, err
 	}

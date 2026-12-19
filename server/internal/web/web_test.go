@@ -40,7 +40,7 @@ func (f *fakeCatalogue) Categories(context.Context) ([]catalog.Category, error) 
 	return f.cats, nil
 }
 
-func (f *fakeCatalogue) Detail(context.Context, string, string) (catalog.Detail, error) {
+func (f *fakeCatalogue) Detail(context.Context, string, string, ...string) (catalog.Detail, error) {
 	return f.detail, f.err
 }
 
@@ -139,6 +139,13 @@ func TestConsoleViewsRenderPrivateFieldsAndReviewDiff(t *testing.T) {
 		{"developers", []db.Developer{{ID: 7, Login: "dev", SuspendedNote: "x", SuspendedAt: &time.Time{}}}, "Suspended"},
 		{"developer", developerPage{Developer: db.Developer{ID: 7, Login: "dev"}}, `action="/console/developers/7/suspend"`},
 		{"pick-release", releasePickPage{Apps: []catalog.Summary{{ID: "example", Name: "Ёxample"}}}, `value="release"`},
+		{"publishing-pick", []catalog.Summary{{ID: "example", Name: "Example"}}, `href="/console/apps/example/publishing"`},
+		{"publishing", publishingPage{App: catalog.Summary{ID: "example", Name: "Example"}, Apps: []catalog.Summary{{ID: "example"}},
+			Links: []linkRow{{RepoLink: db.RepoLink{ID: 4, Repository: "octo/notes", Apps: []string{"example"}},
+				Keys: []db.DevKey{{ID: 5, Label: "CI", PubKey: "ab"}}}},
+			Tokens: []db.APIToken{{ID: 6, Apps: []string{"example"}, Channels: []string{"dev"}}},
+			Codes:  []db.InviteCode{{ID: 7, Code: "ABCDEFGH"}}, Token: "nst_secret"},
+			`neostore://test/ABCDEFGH`},
 	} {
 		t.Run(entry.view, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -379,6 +386,22 @@ func TestReleaseFormSendsFieldsBeforeTheFile(t *testing.T) {
 	for _, field := range []string{`name="notes"`, `name="source"`, `name="licence"`, `name="proof"`} {
 		if at := strings.Index(body, field); at < 0 || file < at {
 			t.Errorf("%s must come before the package input", field)
+		}
+	}
+}
+
+func TestDetailWhatsNewAndUnverifiedSource(t *testing.T) {
+	newest := catalog.Release{Version: "1.2.3", Notes: "Adds dark mode.", Source: "https://github.com/octo/notes/tree/abc"}
+	for _, verified := range []bool{false, true} {
+		newest.SourceVerified = verified
+		rec := httptest.NewRecorder()
+		render(rec, http.StatusOK, "detail", page{Title: "Notes", Data: detailPage{
+			App:    catalog.Detail{Summary: catalog.Summary{ID: "notes", Name: "Notes"}, Releases: []catalog.Release{newest}},
+			Newest: &newest, Source: newest.Source}})
+		body := rec.Body.String()
+		if !strings.Contains(body, "What's new") || !strings.Contains(body, "Adds dark mode.") ||
+			!strings.Contains(body, `href="https://github.com/octo/notes/tree/abc"`) || strings.Contains(body, "not verified") == verified {
+			t.Fatalf("verified=%v: %s", verified, body)
 		}
 	}
 }

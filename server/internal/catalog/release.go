@@ -34,6 +34,9 @@ const (
 type Target struct {
 	ABI, Device, Channel string
 	Protocol             []int32
+	// Tests are the apps whose invite codes the request carried (X-Neo-Tests, ST19): their Dev releases show on any
+	// channel.
+	Tests []string
 }
 
 // UserCapabilities are granted after the consent screen (NS07); every other capability needs store review.
@@ -57,6 +60,8 @@ type ReleaseInput struct {
 	LicenceProof string `json:"licence_proof"`
 	ApprovedBy   string `json:"approved_by"`
 	Notes        string `json:"notes"`
+	// ST17: a CI upload's source that the store could not check (an API token's X-Neo-Source).
+	SourceUnverified bool `json:"source_unverified,omitempty"`
 	// ST20: the channel an imported release goes to ("" = stable) and a classic release's grade (NS24).
 	Channel string  `json:"channel,omitempty"`
 	Compat  *Compat `json:"compat,omitempty"`
@@ -170,6 +175,9 @@ type Release struct {
 	Protocol string `json:"protocol,omitempty"`
 	// NS24: a classic release's grade from its Pixel run.
 	Compat *Compat `json:"compat,omitempty"`
+	// The release's source (a URL for builds) and whether the store checked it (NS19); the website shows them.
+	Source         string `json:"-"`
+	SourceVerified bool   `json:"-"`
 }
 
 type Approval struct {

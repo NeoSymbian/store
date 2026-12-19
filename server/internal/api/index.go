@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 // signedIndex is one rendered index: the exact body, its signature, its ETag and the gzip encoding.
 type signedIndex struct {
 	generation int64
+	apps       []catalog.Summary
 	body, gzip []byte
 	signature  string
 	tag        string
@@ -55,7 +57,22 @@ func (s *server) signedIndex(ctx context.Context, t catalog.Target) (*signedInde
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(array(apps))
+	entry, err := s.sign(generation, array(apps))
+	if err != nil {
+		return nil, err
+	}
+	s.indexes.mu.Lock()
+	if s.indexes.entries == nil || len(s.indexes.entries) >= maxIndexVariants {
+		s.indexes.entries = map[string]*signedIndex{}
+	}
+	s.indexes.entries[key] = entry
+	s.indexes.mu.Unlock()
+	return entry, nil
+}
+
+// sign renders and signs an index body.
+func (s *server) sign(generation int64, apps []catalog.Summary) (*signedIndex, error) {
+	body, err := json.Marshal(apps)
 	if err != nil {
 		return nil, err
 	}
@@ -68,22 +85,35 @@ func (s *server) signedIndex(ctx context.Context, t catalog.Target) (*signedInde
 	// Writes to the in-memory buffer cannot return an I/O error.
 	_, _ = writer.Write(body)
 	_ = writer.Close()
-	entry := &signedIndex{
-		generation: generation, body: body, gzip: compressed.Bytes(),
+	return &signedIndex{
+		generation: generation, apps: apps, body: body, gzip: compressed.Bytes(),
 		signature: base64.StdEncoding.EncodeToString(ed25519.Sign(s.signing, body)),
 		tag:       `"` + hex.EncodeToString(digest[:]) + `"`,
+	}, nil
+}
+
+// testerIndex is the cached index with the testers' apps (ST19) replaced or added, with their Dev releases, and
+// signed afresh. Codes stay out of the cache key: testers are few.
+func (s *server) testerIndex(ctx context.Context, base *signedIndex, t catalog.Target) (*signedIndex, error) {
+	extra, err := s.repo.Index(ctx, t)
+	if err != nil || len(extra) == 0 {
+		return base, err
 	}
-	s.indexes.mu.Lock()
-	if s.indexes.entries == nil || len(s.indexes.entries) >= maxIndexVariants {
-		s.indexes.entries = map[string]*signedIndex{}
+	apps := slices.Clone(base.apps)
+	for _, app := range extra {
+		// The index is ordered by id COLLATE "C", which is byte order.
+		i, found := slices.BinarySearchFunc(apps, app.ID, func(s catalog.Summary, id string) int { return strings.Compare(s.ID, id) })
+		if found {
+			apps[i] = app
+		} else {
+			apps = slices.Insert(apps, i, app)
+		}
 	}
-	s.indexes.entries[key] = entry
-	s.indexes.mu.Unlock()
-	return entry, nil
+	return s.sign(base.generation, apps)
 }
 
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Vary", "Accept-Encoding")
+	w.Header().Set("Vary", "Accept-Encoding, "+TestsHeader)
 	encoding := indexEncoding(strings.Join(r.Header.Values("Accept-Encoding"), ","))
 	if encoding == "" {
 		writeError(w, http.StatusNotAcceptable, "no supported content encoding")
@@ -95,7 +125,15 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "abi must be a known ABI, device a code name, channel stable or dev and protocol MAJOR.MINOR")
 		return
 	}
+	tests, ok := s.tests(w, r)
+	if !ok {
+		return
+	}
 	index, err := s.signedIndex(r.Context(), t)
+	if err == nil && len(tests) > 0 {
+		t.Tests = tests
+		index, err = s.testerIndex(r.Context(), index, t)
+	}
 	if err != nil {
 		writeFailure(w, err)
 		return

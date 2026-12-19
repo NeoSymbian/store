@@ -19,6 +19,7 @@ import (
 	"github.com/NeoSymbian/store/server/internal/api"
 	"github.com/NeoSymbian/store/server/internal/auth"
 	"github.com/NeoSymbian/store/server/internal/blob"
+	"github.com/NeoSymbian/store/server/internal/ci"
 	"github.com/NeoSymbian/store/server/internal/db"
 	"github.com/NeoSymbian/store/server/internal/mail"
 	"github.com/NeoSymbian/store/server/internal/reports"
@@ -57,6 +58,9 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 		workflow = db.NewWorkflow(repo, images, signingKey)
 	}
 	site := web.New(repo, workflow)
+	if console {
+		site.WithPublishing(repo, web.GitHubAPI)
+	}
 	if desk != nil {
 		site.WithReports(desk, repo)
 	}
@@ -110,6 +114,8 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 		mux.Handle("/console/", protected)
 		// Builds publish here with the package's own key, no session (NS18).
 		mux.Handle("POST /v1/dev/releases", site.MachineUpload(time.Now))
+		// Third-party repos publish here with GitHub OIDC (audience = this origin) or an API token (NS19).
+		mux.Handle("POST /v1/ci/releases", site.CIUpload(ci.GitHub(origin.String()), origin.String(), time.Now))
 	}
 	return mux, nil
 }
@@ -268,4 +274,129 @@ func systemUIDs(ctx context.Context, args []string) error {
 	}
 	defer repo.Close()
 	return repo.GrantSystemUIDs(ctx, *id)
+}
+
+// repeated collects a flag given more than once (--app A --app B).
+type repeated []string
+
+func (r *repeated) String() string     { return strings.Join(*r, ",") }
+func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
+
+// ciLink adds, lists or removes repo links (NS19) from the operator CLI.
+func ciLink(ctx context.Context, action string, args []string) error {
+	const usage = "usage: neostore admin ci-link add --github-id ID --repository OWNER/REPO --repository-id ID " +
+		"--workflow PATH [--dev-branch main] [--env neostore] --app ID [--app ID...] | admin ci-link ls [--github-id ID] | " +
+		"admin ci-link rm ID"
+	flags := flag.NewFlagSet("ci-link", flag.ContinueOnError)
+	var link db.RepoLink
+	var apps repeated
+	flags.Int64Var(&link.GitHubID, "github-id", 0, "developer's numeric GitHub ID")
+	flags.StringVar(&link.Repository, "repository", "", "GitHub repository, owner/repo")
+	flags.Int64Var(&link.RepositoryID, "repository-id", 0, "GitHub's numeric repository id")
+	flags.StringVar(&link.Workflow, "workflow", "", "workflow file, .github/workflows/NAME.yml")
+	flags.StringVar(&link.DevBranch, "dev-branch", "main", "branch whose pushes publish to Dev")
+	flags.StringVar(&link.Stable, "env", "neostore", "GitHub environment that publishes to Stable")
+	flags.Var(&apps, "app", "listing the link covers (repeat for more)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	link.Apps = apps
+	var id int64
+	switch {
+	case action == "add" && flags.NArg() == 0 && link.GitHubID > 0 && link.RepositoryID > 0 && len(apps) > 0:
+	case action == "ls" && flags.NArg() == 0:
+	case action == "rm" && flags.NArg() == 1:
+		var err error
+		if id, err = strconv.ParseInt(flags.Arg(0), 10, 64); err != nil {
+			return errors.New(usage)
+		}
+	default:
+		return errors.New(usage)
+	}
+	repo, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer repo.Close()
+	switch action {
+	case "add":
+		id, err := repo.AddRepoLink(ctx, link)
+		if err == nil {
+			fmt.Println(id)
+		}
+		return err
+	case "rm":
+		return repo.RemoveRepoLink(ctx, 0, id)
+	}
+	links, err := repo.RepoLinks(ctx, link.GitHubID)
+	for _, l := range links {
+		state := "active"
+		if l.RemovedAt != nil {
+			state = "removed " + l.RemovedAt.Format(time.DateOnly)
+		}
+		fmt.Printf("%d\t%d\t%s (%d)\t%s\tdev=%s\tenv=%s\t%s\t%s\n", l.ID, l.GitHubID, l.Repository, l.RepositoryID,
+			l.Workflow, l.DevBranch, l.Stable, strings.Join(l.Apps, ","), state)
+	}
+	return err
+}
+
+// ciKey registers a repo link's CI signing key.
+func ciKey(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("ci-key", flag.ContinueOnError)
+	link := flags.Int64("link", 0, "repo link id")
+	pubkey := flags.String("pubkey", "", "Ed25519 public key, 64 hex digits or base64")
+	label := flags.String("label", "", "label shown in the console")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	pub, err := db.ParsePublicKey(*pubkey)
+	if err != nil || flags.NArg() != 0 || *link <= 0 || *label == "" {
+		return errors.New("usage: neostore admin ci-key add --link ID --pubkey KEY --label TEXT")
+	}
+	repo, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer repo.Close()
+	return repo.AddCIKey(ctx, 0, *link, pub, *label)
+}
+
+// apiToken makes (and prints once) or revokes an API token.
+func apiToken(ctx context.Context, action string, args []string) error {
+	const usage = "usage: neostore admin token new --github-id ID --app ID [--app ID...] --channel dev|stable " +
+		"[--channel ...] [--days 90] [--label TEXT] | admin token revoke ID"
+	flags := flag.NewFlagSet("token", flag.ContinueOnError)
+	id := flags.Int64("github-id", 0, "developer's numeric GitHub ID")
+	days := flags.Int("days", 90, "days until it expires, at most 365")
+	label := flags.String("label", "", "label shown in the console")
+	var apps, channels repeated
+	flags.Var(&apps, "app", "listing the token covers (repeat for more)")
+	flags.Var(&channels, "channel", "dev or stable (repeat for both)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	var tokenID int64
+	switch {
+	case action == "new" && flags.NArg() == 0 && *id > 0 && len(apps) > 0 && len(channels) > 0:
+	case action == "revoke" && flags.NArg() == 1:
+		var err error
+		if tokenID, err = strconv.ParseInt(flags.Arg(0), 10, 64); err != nil {
+			return errors.New(usage)
+		}
+	default:
+		return errors.New(usage)
+	}
+	repo, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer repo.Close()
+	if action == "revoke" {
+		return repo.RevokeToken(ctx, 0, tokenID)
+	}
+	tokenID, token, err := repo.NewToken(ctx, *id, apps, channels, *days, *label)
+	if err == nil {
+		fmt.Printf("token %d (shown once): %s\n", tokenID, token)
+	}
+	return err
 }

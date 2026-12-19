@@ -304,10 +304,47 @@ neostore admin uid-range --github-id ID [--another]
 `neostore admin import` also accepts an `.npk` `release.package` on a `neo`
 listing, signed by a registered key.
 
+## Publishing from CI (ST17)
+
+`POST /v1/ci/releases?channel=dev|stable` takes an `.npk` from a third-party
+repo's CI (docs `apps/store-ci-publishing.md`, NS19). `Authorization: Bearer`
+carries a GitHub Actions OIDC token (audience = `STORE_WEB_ORIGIN`) or an
+`nst_` API token; `X-Neo-Notes` the release notes (base64, at most 4 KB);
+`X-Neo-Source` an unverified source link (API tokens only). The reply is
+`{release, app, version, code, channel, state: approved|review, url}`, or
+`{error}` with 401, 403, 404, 409, 400, 413 or 429. Developers make links, CI
+keys, API tokens and invite codes on an app's Publishing page
+(`/console/apps/<app>/publishing`, ST18; the repository id comes from
+`GET https://api.github.com/repos/<owner>/<repo>`). Operators can use the CLI:
+
+```sh
+neostore admin ci-link add --github-id ID --repository OWNER/REPO --repository-id ID \
+  --workflow .github/workflows/neostore.yml [--dev-branch main] [--env neostore] --app SLUG [--app SLUG...]
+neostore admin ci-link ls [--github-id ID]
+neostore admin ci-link rm LINK
+neostore admin ci-key add --link LINK --pubkey HEX_OR_BASE64 --label "CI"
+neostore admin token new --github-id ID --app SLUG... --channel dev|stable... [--days 90] [--label TEXT]
+neostore admin token revoke TOKEN_ID
+```
+
+### Testers (ST19)
+
+A third-party app's Dev releases show only to phones holding one of its
+invite codes (8 characters, `neostore://test/<code>`). Phones send them as
+`X-Neo-Tests: CODE1,CODE2` (at most 16) on `GET /v1/index`,
+`GET /v1/apps/{id}` and `POST /v1/updates`; the apps of the valid codes get
+their Dev releases on any channel. Unknown, expired and revoked codes are
+ignored. The index stays cached without them: a tester's index is the cached
+one with those apps' entries replaced, signed afresh. `channel=dev` alone
+still shows Dev releases of apps outside the third-party UID blocks (built-in
+0xE0 apps, classic and imported apps); an app in any 0xE1 block, the system
+developer's included, needs a code. Each request
+counts one use of each valid code it carried.
+
 ## Console pages
 
 The console follows the canvas Store page's `store-web-*` boards. Its sidebar
-holds My apps, New release, Reviews and Signing keys, plus Review queue and
+holds My apps, New release, Reviews, Signing keys and Publishing, plus Review queue and
 Developers for the admin.
 
 - **My apps** (`/console/`) is one table: version, status, rating and

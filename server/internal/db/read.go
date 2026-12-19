@@ -25,10 +25,12 @@ func scanSummary(row pgx.CollectableRow) (catalog.Summary, error) {
 	return s, err
 }
 
-// Index lists every listed app with the newest release the target can run.
+// Index lists every listed app with the newest release the target can run. With t.Tests it lists only those apps,
+// with their Dev releases: the testers' entries the phone API merges into the cached index (ST19).
 func (d *DB) Index(ctx context.Context, t catalog.Target) ([]catalog.Summary, error) {
-	rows, err := d.pool.Query(ctx, `SELECT `+summaryColumns+` FROM app_summaries($1, $2, $3, $4) s ORDER BY s.id COLLATE "C"`,
-		t.ABI, t.Device, channel(t.Channel), t.Protocol)
+	rows, err := d.pool.Query(ctx, `SELECT `+summaryColumns+` FROM app_summaries($1, $2, $3, $4, $5::text[]) s
+		WHERE cardinality($5) = 0 OR s.id = ANY ($5) ORDER BY s.id COLLATE "C"`,
+		t.ABI, t.Device, channel(t.Channel), t.Protocol, tests(t.Tests))
 	if err != nil {
 		return nil, err
 	}
@@ -53,8 +55,17 @@ func channel(c string) string {
 	return catalog.ChannelStable
 }
 
-// Detail is a listing with its approved releases; channel dev adds the Dev releases (NS18).
-func (d *DB) Detail(ctx context.Context, id, ch string) (catalog.Detail, error) {
+// tests is a target's tester apps as a non-NULL array.
+func tests(apps []string) []string {
+	if apps == nil {
+		return []string{}
+	}
+	return apps
+}
+
+// Detail is a listing with its approved releases; channel dev adds the Dev releases (NS18) of the apps dev_visible
+// allows, and a tester of the app (ST19) sees them on any channel.
+func (d *DB) Detail(ctx context.Context, id, ch string, testers ...string) (catalog.Detail, error) {
 	detail := catalog.Detail{
 		Releases:        []catalog.Release{},
 		Capabilities:    []string{},
@@ -63,8 +74,8 @@ func (d *DB) Detail(ctx context.Context, id, ch string) (catalog.Detail, error) 
 	}
 	err := pgx.BeginTxFunc(ctx, d.pool, readSnapshot, func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx, `SELECT `+summaryColumns+`, a.licence, a.source_url, a.banner, d.id, d.name
-			FROM app_summaries($3, '', $2, NULL) s JOIN apps a ON a.id = s.id JOIN developers d ON d.id = a.developer_id
-			WHERE s.id = $1`, id, channel(ch), catalog.DefaultABI)
+			FROM app_summaries($3, '', $2, NULL, $4) s JOIN apps a ON a.id = s.id JOIN developers d ON d.id = a.developer_id
+			WHERE s.id = $1`, id, channel(ch), catalog.DefaultABI, tests(testers))
 		err := row.Scan(append(summaryFields(&detail.Summary), &detail.Licence, &detail.SourceURL, &detail.Banner,
 			&detail.Developer.ID, &detail.Developer.Name)...)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -87,7 +98,7 @@ func (d *DB) Detail(ctx context.Context, id, ch string) (catalog.Detail, error) 
 		if err != nil {
 			return err
 		}
-		detail.Releases, err = listedReleases(ctx, tx, id, channel(ch))
+		detail.Releases, err = listedReleases(ctx, tx, id, channel(ch), tests(testers))
 		if err != nil {
 			return err
 		}

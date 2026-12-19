@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -39,11 +40,25 @@ type testRepo struct {
 	search      int
 	lookups     int
 	counted     []string
+	testers     []catalog.Summary
+	codes       []string
 }
 
 func (r *testRepo) Index(_ context.Context, t catalog.Target) ([]catalog.Summary, error) {
 	r.abi, r.device, r.target = t.ABI, t.Device, t
+	if len(t.Tests) > 0 {
+		return r.testers, nil
+	}
 	return r.apps, nil
+}
+
+// TestApps knows one code, ABCDEFGH, for the app "beta".
+func (r *testRepo) TestApps(_ context.Context, codes []string) ([]string, error) {
+	r.codes = append(r.codes, codes...)
+	if slices.Contains(codes, "ABCDEFGH") {
+		return []string{"beta"}, nil
+	}
+	return nil, nil
 }
 
 func (r *testRepo) Generation(context.Context) (int64, error) { return r.generation, nil }
@@ -77,7 +92,7 @@ func (r *testRepo) Updates(_ context.Context, t catalog.Target, installed []cata
 	return nil, nil
 }
 
-func (r *testRepo) Detail(_ context.Context, id, _ string) (catalog.Detail, error) {
+func (r *testRepo) Detail(_ context.Context, id, _ string, _ ...string) (catalog.Detail, error) {
 	for _, app := range r.apps {
 		if app.ID == id {
 			return catalog.Detail{
@@ -182,8 +197,8 @@ func TestIndexSignatureAndConditionalGzip(t *testing.T) {
 	if compressed.Header().Get("Content-Encoding") != "gzip" ||
 		compressed.Header().Get("X-Neo-Sig") != signature ||
 		compressed.Header().Get("ETag") != etag ||
-		compressed.Header().Get("Vary") != "Accept-Encoding" ||
-		plain.Header().Get("Vary") != "Accept-Encoding" {
+		compressed.Header().Get("Vary") != "Accept-Encoding, X-Neo-Tests" ||
+		plain.Header().Get("Vary") != "Accept-Encoding, X-Neo-Tests" {
 		t.Fatalf("plain headers %v, gzip headers %v", plain.Header(), compressed.Header())
 	}
 	reader, err := gzip.NewReader(compressed.Body)
@@ -201,7 +216,7 @@ func TestIndexSignatureAndConditionalGzip(t *testing.T) {
 		"If-None-Match":   `"unrelated,challenge", ` + strings.TrimPrefix(etag, "W/"),
 	}, http.StatusNotModified)
 	if fresh.Body.Len() != 0 || fresh.Header().Get("ETag") != etag ||
-		fresh.Header().Get("Vary") != "Accept-Encoding" || fresh.Header().Get("X-Neo-Sig") != signature {
+		fresh.Header().Get("Vary") != "Accept-Encoding, X-Neo-Tests" || fresh.Header().Get("X-Neo-Sig") != signature {
 		t.Fatalf("unexpected conditional response: %s, headers %v", fresh.Body, fresh.Header())
 	}
 
@@ -324,4 +339,42 @@ func TestImageFormatsAndPublishedLookup(t *testing.T) {
 	}
 	blobs.body = append(bytes.Clone(blobs.body), 0)
 	request(t, handler, path, nil, http.StatusInternalServerError)
+}
+
+func TestTesterIndex(t *testing.T) {
+	beta := func(code uint64) catalog.Summary { return catalog.Summary{ID: "beta", Name: "Beta", Code: &code} }
+	repo := &testRepo{
+		apps:    []catalog.Summary{{ID: "alpha"}, beta(1), {ID: "gamma"}},
+		testers: []catalog.Summary{beta(2), {ID: "bravo"}},
+	}
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	handler := New(repo, nil, key, Options{})
+	base := request(t, handler, "/v1/index", nil, http.StatusOK)
+	// Malformed and unknown codes change nothing; lowercase codes are read as uppercase.
+	same := request(t, handler, "/v1/index", map[string]string{TestsHeader: "nope, ZZZZZZZZ,,"}, http.StatusOK)
+	if same.Body.String() != base.Body.String() || !slices.Equal(repo.codes, []string{"ZZZZZZZZ"}) {
+		t.Fatalf("unknown codes: %s, sent %v", same.Body, repo.codes)
+	}
+	tester := request(t, handler, "/v1/index", map[string]string{TestsHeader: "abcdefgh, ABCDEFGH"}, http.StatusOK)
+	var index []catalog.Summary
+	if err := json.Unmarshal(tester.Body.Bytes(), &index); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, app := range index {
+		ids = append(ids, app.ID)
+	}
+	if !slices.Equal(ids, []string{"alpha", "beta", "bravo", "gamma"}) || *index[1].Code != 2 || repo.codes[len(repo.codes)-1] != "ABCDEFGH" ||
+		len(repo.codes) != 2 {
+		t.Fatalf("tester index %v (beta code %d), codes %v", ids, *index[1].Code, repo.codes)
+	}
+	signature, err := base64.StdEncoding.DecodeString(tester.Header().Get("X-Neo-Sig"))
+	if err != nil || !ed25519.Verify(key.Public().(ed25519.PublicKey), tester.Body.Bytes(), signature) {
+		t.Fatal("the tester index's X-Neo-Sig does not verify")
+	}
+	// The cached index is untouched.
+	if again := request(t, handler, "/v1/index", nil, http.StatusOK); again.Body.String() != base.Body.String() {
+		t.Fatal("the tester entries leaked into the cached index")
+	}
+	request(t, handler, "/v1/index", map[string]string{TestsHeader: strings.Repeat("ZZZZZZZZ,", 17)}, http.StatusBadRequest)
 }
