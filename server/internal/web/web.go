@@ -134,6 +134,9 @@ type Site struct {
 	// NS23 app reports; nil = off.
 	desk       *reports.Desk
 	reportList ReportList
+	// ST18 publishing; nil = off.
+	publishing Publishing
+	githubAPI  string
 }
 
 func New(catalogue Catalogue, workflow Workflow) *Site {

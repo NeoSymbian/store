@@ -166,6 +166,7 @@ func (s *Site) RegisterConsole(mux *http.ServeMux, login *auth.Auth) {
 	mux.Handle("POST /console/dev/promote", login.Owner(http.HandlerFunc(s.promote)))
 	s.registerClassic(mux, login)
 	s.registerReportConsole(mux, login)
+	s.registerPublishing(mux, login)
 }
 
 // consolePage fills the page chrome; nav names the sidebar item to mark as current.

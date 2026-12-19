@@ -289,9 +289,11 @@ func (d *DB) AddRepoLink(ctx context.Context, link RepoLink) (int64, error) {
 		return 0, fmt.Errorf("%w: a developer, a repository id and at least one app are required", ErrReviewInvalid)
 	}
 	var id int64
-	// shortcut: the one-link-per-repo-and-app check races with a concurrent add, fine for the operator CLI; lock when
-	// the console (ST18) adds links
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		// One add at a time, so two can't both pass the one-link-per-repo-and-app check.
+		if err := workflowLock(ctx, tx, uidLock); err != nil {
+			return err
+		}
 		var owned, linked int
 		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM st2_app_owners WHERE github_id = $1 AND app_id = ANY($2)),
 			(SELECT count(*) FROM link_apps a JOIN repo_links l ON l.id = a.link_id
@@ -332,12 +334,12 @@ func (d *DB) RepoLinks(ctx context.Context, githubID int64) ([]RepoLink, error) 
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[RepoLink])
 }
 
-// RemoveRepoLink ends a link and revokes its CI key; published releases stay.
-func (d *DB) RemoveRepoLink(ctx context.Context, id int64) error {
+// RemoveRepoLink ends a link of the developer owner (0: anyone's, the operator CLI): its OIDC uploads stop and
+// its CI key is revoked; published releases stay.
+func (d *DB) RemoveRepoLink(ctx context.Context, owner, id int64) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		var owner int64
-		err := tx.QueryRow(ctx, `UPDATE repo_links SET removed_at = now() WHERE id = $1 AND removed_at IS NULL RETURNING github_id`,
-			id).Scan(&owner)
+		err := tx.QueryRow(ctx, `UPDATE repo_links SET removed_at = now()
+			WHERE id = $1 AND removed_at IS NULL AND ($2 = 0 OR github_id = $2) RETURNING github_id`, id, owner).Scan(&owner)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrReviewNotFound
 		}
@@ -351,10 +353,11 @@ func (d *DB) RemoveRepoLink(ctx context.Context, id int64) error {
 	})
 }
 
-// AddCIKey registers a link's CI signing key (kind = ci): it signs only that link's apps.
-func (d *DB) AddCIKey(ctx context.Context, linkID int64, pub []byte, label string) error {
-	var owner int64
-	err := d.pool.QueryRow(ctx, `SELECT github_id FROM repo_links WHERE id = $1 AND removed_at IS NULL`, linkID).Scan(&owner)
+// AddCIKey registers a CI signing key (kind = ci) for a link of the developer owner (0: anyone's, the operator CLI):
+// it signs only that link's apps.
+func (d *DB) AddCIKey(ctx context.Context, owner, linkID int64, pub []byte, label string) error {
+	err := d.pool.QueryRow(ctx, `SELECT github_id FROM repo_links WHERE id = $1 AND removed_at IS NULL AND ($2 = 0 OR github_id = $2)`,
+		linkID, owner).Scan(&owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrReviewNotFound
 	}
@@ -366,9 +369,11 @@ func (d *DB) AddCIKey(ctx context.Context, linkID int64, pub []byte, label strin
 
 // NewToken makes an API token for some of a developer's apps and channels, valid for days (at most 365). The token is
 // returned once; the store keeps its sha256.
-func (d *DB) NewToken(ctx context.Context, githubID int64, apps, channels []string, days int) (int64, string, error) {
-	if githubID <= 0 || len(apps) == 0 || len(channels) == 0 || days < 1 || days > 365 {
-		return 0, "", fmt.Errorf("%w: a developer, apps, channels and 1 to 365 days are required", ErrReviewInvalid)
+func (d *DB) NewToken(ctx context.Context, githubID int64, apps, channels []string, days int, label string) (int64, string, error) {
+	label = strings.TrimSpace(label)
+	if githubID <= 0 || len(apps) == 0 || len(channels) == 0 || days < 1 || days > 365 || len(label) > 64 ||
+		!utf8.ValidString(label) || strings.ContainsRune(label, 0) {
+		return 0, "", fmt.Errorf("%w: a developer, apps, channels, 1 to 365 days and a label of at most 64 bytes are required", ErrReviewInvalid)
 	}
 	for _, c := range channels {
 		if c != catalog.ChannelDev && c != catalog.ChannelStable {
@@ -386,9 +391,9 @@ func (d *DB) NewToken(ctx context.Context, githubID int64, apps, channels []stri
 		if owned != len(slices.Compact(slices.Sorted(slices.Values(apps)))) {
 			return fmt.Errorf("%w: the developer must own every app", ErrReviewInvalid)
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO api_tokens (github_id, sha256, apps, channels, expires_at)
-			VALUES ($1, $2, $3, $4, now() + make_interval(days => $5)) RETURNING id`,
-			githubID, ci.HashToken(token), apps, channels, days).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO api_tokens (github_id, sha256, apps, channels, expires_at, label)
+			VALUES ($1, $2, $3, $4, now() + make_interval(days => $5), $6) RETURNING id`,
+			githubID, ci.HashToken(token), apps, slices.Compact(slices.Sorted(slices.Values(channels))), days, label).Scan(&id); err != nil {
 			return err
 		}
 		return workflowAudit(ctx, tx, nil, githubID, "", "token_new",
@@ -397,12 +402,11 @@ func (d *DB) NewToken(ctx context.Context, githubID int64, apps, channels []stri
 	return id, token, err
 }
 
-// RevokeToken revokes an API token.
-func (d *DB) RevokeToken(ctx context.Context, id int64) error {
+// RevokeToken revokes an API token of the developer owner (0: anyone's, the operator CLI).
+func (d *DB) RevokeToken(ctx context.Context, owner, id int64) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		var owner int64
-		err := tx.QueryRow(ctx, `UPDATE api_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL RETURNING github_id`,
-			id).Scan(&owner)
+		err := tx.QueryRow(ctx, `UPDATE api_tokens SET revoked_at = now()
+			WHERE id = $1 AND revoked_at IS NULL AND ($2 = 0 OR github_id = $2) RETURNING github_id`, id, owner).Scan(&owner)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrReviewNotFound
 		}

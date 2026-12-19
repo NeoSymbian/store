@@ -34,6 +34,9 @@ const (
 type Target struct {
 	ABI, Device, Channel string
 	Protocol             []int32
+	// Tests are the apps whose invite codes the request carried (X-Neo-Tests, ST19): their Dev releases show on any
+	// channel.
+	Tests []string
 }
 
 // UserCapabilities are granted after the consent screen (NS07); every other capability needs store review.
@@ -172,6 +175,9 @@ type Release struct {
 	Protocol string `json:"protocol,omitempty"`
 	// NS24: a classic release's grade from its Pixel run.
 	Compat *Compat `json:"compat,omitempty"`
+	// The release's source (a URL for builds) and whether the store checked it (NS19); the website shows them.
+	Source         string `json:"-"`
+	SourceVerified bool   `json:"-"`
 }
 
 type Approval struct {

@@ -24,7 +24,6 @@ import (
 	"github.com/NeoSymbian/store/server/internal/api"
 	"github.com/NeoSymbian/store/server/internal/auth"
 	"github.com/NeoSymbian/store/server/internal/blob"
-	"github.com/NeoSymbian/store/server/internal/catalog"
 	"github.com/NeoSymbian/store/server/internal/ci"
 	"github.com/NeoSymbian/store/server/internal/ci/citest"
 	"github.com/NeoSymbian/store/server/internal/db"
@@ -45,7 +44,7 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 	issuer := citest.New(t)
 	verifier := &ci.Verifier{Issuer: issuer.URL, JWKS: issuer.URL + "/jwks", Audience: audience, Client: http.DefaultClient}
 	workflow := db.NewWorkflow(repo, blobs, key)
-	site := web.New(repo, workflow)
+	site := web.New(repo, workflow).WithPublishing(repo, fakeGitHub(t))
 	mux := http.NewServeMux()
 	mux.Handle("/", api.New(repo, blobs, key, api.Options{}))
 	mux.Handle("POST /v1/ci/releases", site.CIUpload(verifier, audience, time.Now))
@@ -118,8 +117,8 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 	}
 	notesKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x62}, 32))
 	extraKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x63}, 32))
-	check(t, repo.AddCIKey(ctx, notesLink, notesKey.Public().(ed25519.PublicKey), "notes CI"))
-	check(t, repo.AddCIKey(ctx, extraLink, extraKey.Public().(ed25519.PublicKey), "extra CI"))
+	check(t, repo.AddCIKey(ctx, developer, notesLink, notesKey.Public().(ed25519.PublicKey), "notes CI"))
+	check(t, repo.AddCIKey(ctx, developer, extraLink, extraKey.Public().(ed25519.PublicKey), "extra CI"))
 
 	jti := 0
 	claims := func(change func(map[string]any)) map[string]any {
@@ -206,16 +205,8 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 		t.Fatalf("OIDC Dev upload %+v", got)
 	}
 	upload(next(notesUID, "cinotes", notesKey, 0), "dev", reused, nil, 401) // the jti again
-	if c := *findSummary(t, get(t, client, server.URL+"/v1/index?channel=dev"), "ci-notes").Code; c != 101 {
-		t.Fatalf("the Dev index has code %d", c)
-	}
-	if c := *findSummary(t, get(t, client, server.URL+"/v1/index"), "ci-notes").Code; c != 100 {
-		t.Fatalf("the Stable index has code %d", c)
-	}
-	releases := decode[catalog.Detail](t, get(t, client, server.URL+"/v1/apps/ci-notes?channel=dev")).Releases
-	if releases[0].Code != 101 || releases[0].Notes != notes {
-		t.Fatalf("Dev release %+v", releases[0])
-	}
+	// Phones see it only with an invite code of the app (ST19).
+	checkTesters(t, ctx, repo, sql, client, server.URL, key.Public().(ed25519.PublicKey), developer, notesUID, notes)
 	var provenance string
 	var verified bool
 	check(t, sql.QueryRow(ctx, `SELECT provenance, source_verified FROM releases WHERE app_id = 'ci-notes' AND code = 101`).
@@ -257,7 +248,7 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 	check(t, workflow.Decide(ctx, owner, "ci-owner", stable.Release, "reject", "Not yet", nil))
 
 	// CI keys sign only CI uploads: not `neo publish` uploads, not console releases; a link has one.
-	if err := repo.AddCIKey(ctx, notesLink, ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x64}, 32)).Public().(ed25519.PublicKey), "second"); err == nil {
+	if err := repo.AddCIKey(ctx, developer, notesLink, ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x64}, 32)).Public().(ed25519.PublicKey), "second"); err == nil {
 		t.Fatal("a second CI key for one link")
 	}
 	machine := next(notesUID, "cinotes", notesKey, 0)
@@ -286,10 +277,10 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 	}
 
 	// API tokens: scoped to apps and channels, may name an unverified source, expire and are revoked.
-	if _, _, err := repo.NewToken(ctx, developer, []string{"ci-notes"}, []string{"dev"}, 366); err == nil {
+	if _, _, err := repo.NewToken(ctx, developer, []string{"ci-notes"}, []string{"dev"}, 366, ""); err == nil {
 		t.Fatal("a token for more than a year")
 	}
-	tokenID, token, err := repo.NewToken(ctx, developer, []string{"ci-notes"}, []string{"dev"}, 90)
+	tokenID, token, err := repo.NewToken(ctx, developer, []string{"ci-notes"}, []string{"dev"}, 90, "notes CI")
 	check(t, err)
 	source := "https://github.com/octo/notes/tree/" + strings.Repeat("cd", 20)
 	upload(next(notesUID, "cinotes", notesKey, 0), "dev", ci.TokenPrefix+"unknown", nil, 401)
@@ -313,7 +304,7 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 	upload(next(notesUID, "cinotes", notesKey, 0), "dev", token, nil, 401)
 	_, err = sql.Exec(ctx, `UPDATE api_tokens SET expires_at = now() + interval '1 day' WHERE id = $1`, tokenID)
 	check(t, err)
-	check(t, repo.RevokeToken(ctx, tokenID))
+	check(t, repo.RevokeToken(ctx, developer, tokenID))
 	upload(next(notesUID, "cinotes", notesKey, 0), "dev", token, nil, 401)
 
 	// Rate limits count accepted uploads: per app an hour, per developer a day.
@@ -333,11 +324,13 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 	}
 
 	// Removing the link stops its OIDC uploads and revokes its CI key.
-	check(t, repo.RemoveRepoLink(ctx, notesLink))
+	check(t, repo.RemoveRepoLink(ctx, developer, notesLink))
 	upload(next(notesUID, "cinotes", devKey, 0), "dev", oidc(nil), nil, 403)
 	var revoked bool
 	check(t, sql.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM developer_keys WHERE link_id = $1`, notesLink).Scan(&revoked))
 	if !revoked {
 		t.Fatal("the removed link's CI key is still active")
 	}
+
+	checkPublishingConsole(t, ctx, repo, sql, devClient, server.URL, devCSRF, developer)
 }

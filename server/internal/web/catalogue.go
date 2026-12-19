@@ -19,7 +19,7 @@ const pageSize = 24
 
 type Catalogue interface {
 	Browse(ctx context.Context, query, kind, category string, offset, limit int) ([]catalog.Summary, error)
-	Detail(ctx context.Context, slug, channel string) (catalog.Detail, error)
+	Detail(ctx context.Context, slug, channel string, testers ...string) (catalog.Detail, error)
 	Categories(ctx context.Context) ([]catalog.Category, error)
 }
 
@@ -35,6 +35,9 @@ type detailPage struct {
 	Text catalog.Text
 	// Reports: the app page links to its report form (NS23).
 	Reports bool
+	// Newest is the newest release (its notes are "What's new"); Source its source link, when it has one (NS19).
+	Newest *catalog.Release
+	Source string
 }
 
 func (s *Site) RegisterPublic(mux *http.ServeMux) {
@@ -142,8 +145,16 @@ func (s *Site) appDetail(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.publicError(w, http.StatusServiceUnavailable, "The Store is temporarily unavailable.")
 	default:
-		render(w, http.StatusOK, "detail", page{Title: detail.Name, Console: s.workflow != nil,
-			Data: detailPage{App: detail, Text: primaryText(detail.Texts), Reports: s.desk != nil}})
+		view := detailPage{App: detail, Text: primaryText(detail.Texts), Reports: s.desk != nil}
+		for i := range detail.Releases {
+			if view.Newest == nil || detail.Releases[i].Code > view.Newest.Code {
+				view.Newest = &detail.Releases[i]
+			}
+		}
+		if view.Newest != nil && strings.HasPrefix(view.Newest.Source, "https://") {
+			view.Source = view.Newest.Source
+		}
+		render(w, http.StatusOK, "detail", page{Title: detail.Name, Console: s.workflow != nil, Data: view})
 	}
 }
 

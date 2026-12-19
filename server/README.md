@@ -312,8 +312,10 @@ carries a GitHub Actions OIDC token (audience = `STORE_WEB_ORIGIN`) or an
 `nst_` API token; `X-Neo-Notes` the release notes (base64, at most 4 KB);
 `X-Neo-Source` an unverified source link (API tokens only). The reply is
 `{release, app, version, code, channel, state: approved|review, url}`, or
-`{error}` with 401, 403, 404, 409, 400, 413 or 429. Links, CI keys and tokens
-are made from the CLI until the console's Publishing page (ST18):
+`{error}` with 401, 403, 404, 409, 400, 413 or 429. Developers make links, CI
+keys, API tokens and invite codes on an app's Publishing page
+(`/console/apps/<app>/publishing`, ST18; the repository id comes from
+`GET https://api.github.com/repos/<owner>/<repo>`). Operators can use the CLI:
 
 ```sh
 neostore admin ci-link add --github-id ID --repository OWNER/REPO --repository-id ID \
@@ -321,14 +323,26 @@ neostore admin ci-link add --github-id ID --repository OWNER/REPO --repository-i
 neostore admin ci-link ls [--github-id ID]
 neostore admin ci-link rm LINK
 neostore admin ci-key add --link LINK --pubkey HEX_OR_BASE64 --label "CI"
-neostore admin token new --github-id ID --app SLUG... --channel dev|stable... [--days 90]
+neostore admin token new --github-id ID --app SLUG... --channel dev|stable... [--days 90] [--label TEXT]
 neostore admin token revoke TOKEN_ID
 ```
+
+### Testers (ST19)
+
+A third-party app's Dev releases show only to phones holding one of its
+invite codes (8 characters, `neostore://test/<code>`). Phones send them as
+`X-Neo-Tests: CODE1,CODE2` (at most 16) on `GET /v1/index`,
+`GET /v1/apps/{id}` and `POST /v1/updates`; the apps of the valid codes get
+their Dev releases on any channel. Unknown, expired and revoked codes are
+ignored. The index stays cached without them: a tester's index is the cached
+one with those apps' entries replaced, signed afresh. `channel=dev` alone
+still shows the Dev releases of the system developer's apps. Each request
+counts one use of each valid code it carried.
 
 ## Console pages
 
 The console follows the canvas Store page's `store-web-*` boards. Its sidebar
-holds My apps, New release, Reviews and Signing keys, plus Review queue and
+holds My apps, New release, Reviews, Signing keys and Publishing, plus Review queue and
 Developers for the admin.
 
 - **My apps** (`/console/`) is one table: version, status, rating and

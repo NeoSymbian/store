@@ -26,7 +26,7 @@
       <td>{{template "status" "live"}}</td>
       <td>{{if .Rating}}<span class="stars">★ {{rating .Rating}}</span> <span class="sub">· {{.RatingCount}}</span>{{else}}—{{end}}</td>
       <td class="num">{{.Installs}}</td>
-      <td class="end"><form method="post" action="/console/drafts"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="slug" value="{{.ID}}"><button class="text-button">Edit listing</button></form></td>
+      <td class="end">{{if eq .Platform "neo"}}<a href="/console/apps/{{.ID}}/publishing">Publishing</a> {{end}}<form method="post" action="/console/drafts"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="slug" value="{{.ID}}"><button class="text-button">Edit listing</button></form></td>
     </tr>{{end}}
     {{range .Data.Submissions}}<tr>
       <td><span class="app-cell"><span class="tile" aria-hidden="true">{{if .Listing.Name}}{{initial .Listing.Name}}{{else}}{{initial .Slug}}{{end}}</span>
@@ -347,7 +347,7 @@
   {{if .Data.Keys}}<div class="table-wrap"><table class="table">
     <thead><tr><th scope="col">Label</th><th scope="col">Public key</th><th scope="col">Added</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>{{range .Data.Keys}}<tr>
-      <td><strong>{{.Label}}</strong></td>
+      <td><strong>{{.Label}}</strong>{{if .LinkID}} <span class="sub">CI key</span>{{end}}</td>
       <td><code class="digest">{{.PubKey}}</code></td>
       <td>{{.CreatedAt.Format "2006-01-02"}}</td>
       <td>{{with .RevokedAt}}<span class="status rejected">revoked {{.Format "2006-01-02"}}</span>{{else}}<span class="status live">active</span>{{end}}</td>

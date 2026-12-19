@@ -31,6 +31,7 @@ type DevKey struct {
 	Label     string
 	CreatedAt time.Time
 	RevokedAt *time.Time
+	LinkID    *int64 // a CI key's repo link (NS19)
 }
 
 // UIDRange is a block of store-assigned UIDs.
@@ -120,7 +121,7 @@ func (d *DB) RevokeKeyByPub(ctx context.Context, pub []byte) error {
 
 // Keys lists a developer's keys, newest first.
 func (d *DB) Keys(ctx context.Context, githubID int64) ([]DevKey, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id, encode(pubkey, 'hex'), label, created_at, revoked_at
+	rows, err := d.pool.Query(ctx, `SELECT id, encode(pubkey, 'hex'), label, created_at, revoked_at, link_id
 		FROM developer_keys WHERE github_id = $1 ORDER BY id DESC`, githubID)
 	if err != nil {
 		return nil, err

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,7 +25,7 @@ type Repository interface {
 	Index(ctx context.Context, t catalog.Target) ([]catalog.Summary, error)
 	Generation(ctx context.Context) (int64, error)
 	Ping(ctx context.Context) error
-	Detail(ctx context.Context, id, channel string) (catalog.Detail, error)
+	Detail(ctx context.Context, id, channel string, testers ...string) (catalog.Detail, error)
 	Featured(ctx context.Context) (catalog.Featured, error)
 	Categories(ctx context.Context) ([]catalog.Category, error)
 	Search(ctx context.Context, query string) ([]catalog.Summary, error)
@@ -35,6 +36,7 @@ type Repository interface {
 	Report(ctx context.Context, appID string, reviewed, reporter []byte, reason string) error
 	Reviews(ctx context.Context, appID, sort, cursor string) (catalog.ReviewPage, error)
 	Updates(ctx context.Context, t catalog.Target, installed []catalog.Installed) ([]catalog.Update, error)
+	TestApps(ctx context.Context, codes []string) ([]string, error)
 }
 
 type BlobStore interface {
@@ -95,7 +97,15 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "channel must be stable or dev")
 		return
 	}
-	value, err := s.repo.Detail(r.Context(), id, channel)
+	tests, ok := s.tests(w, r)
+	if !ok {
+		return
+	}
+	var testers []string
+	if slices.Contains(tests, id) {
+		testers = []string{id}
+	}
+	value, err := s.repo.Detail(r.Context(), id, channel, testers...)
 	value.Screenshots = array(value.Screenshots)
 	value.Releases = array(value.Releases)
 	value.Capabilities = array(value.Capabilities)

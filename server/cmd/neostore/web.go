@@ -58,6 +58,9 @@ func storeHandler(repo *db.DB, images *blob.Store, signingKey ed25519.PrivateKey
 		workflow = db.NewWorkflow(repo, images, signingKey)
 	}
 	site := web.New(repo, workflow)
+	if console {
+		site.WithPublishing(repo, web.GitHubAPI)
+	}
 	if desk != nil {
 		site.WithReports(desk, repo)
 	}
@@ -323,7 +326,7 @@ func ciLink(ctx context.Context, action string, args []string) error {
 		}
 		return err
 	case "rm":
-		return repo.RemoveRepoLink(ctx, id)
+		return repo.RemoveRepoLink(ctx, 0, id)
 	}
 	links, err := repo.RepoLinks(ctx, link.GitHubID)
 	for _, l := range links {
@@ -355,16 +358,17 @@ func ciKey(ctx context.Context, args []string) error {
 		return err
 	}
 	defer repo.Close()
-	return repo.AddCIKey(ctx, *link, pub, *label)
+	return repo.AddCIKey(ctx, 0, *link, pub, *label)
 }
 
 // apiToken makes (and prints once) or revokes an API token.
 func apiToken(ctx context.Context, action string, args []string) error {
 	const usage = "usage: neostore admin token new --github-id ID --app ID [--app ID...] --channel dev|stable " +
-		"[--channel ...] [--days 90] | admin token revoke ID"
+		"[--channel ...] [--days 90] [--label TEXT] | admin token revoke ID"
 	flags := flag.NewFlagSet("token", flag.ContinueOnError)
 	id := flags.Int64("github-id", 0, "developer's numeric GitHub ID")
 	days := flags.Int("days", 90, "days until it expires, at most 365")
+	label := flags.String("label", "", "label shown in the console")
 	var apps, channels repeated
 	flags.Var(&apps, "app", "listing the token covers (repeat for more)")
 	flags.Var(&channels, "channel", "dev or stable (repeat for both)")
@@ -388,9 +392,9 @@ func apiToken(ctx context.Context, action string, args []string) error {
 	}
 	defer repo.Close()
 	if action == "revoke" {
-		return repo.RevokeToken(ctx, tokenID)
+		return repo.RevokeToken(ctx, 0, tokenID)
 	}
-	tokenID, token, err := repo.NewToken(ctx, *id, apps, channels, *days)
+	tokenID, token, err := repo.NewToken(ctx, *id, apps, channels, *days, *label)
 	if err == nil {
 		fmt.Printf("token %d (shown once): %s\n", tokenID, token)
 	}

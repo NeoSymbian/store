@@ -162,11 +162,14 @@ func (w *Workflow) Queue(ctx context.Context) ([]Submission, error) {
 		WHERE status = 'pending' ORDER BY id LIMIT $1`, historySize)
 }
 
+// OwnedApps lists a developer's live apps with their newest release, Dev included: an app with only Dev releases
+// (a CI upload, NS19) stays on the list.
 func (w *Workflow) OwnedApps(ctx context.Context, githubID int64) ([]catalog.Summary, error) {
-	rows, err := w.db.pool.Query(ctx, `SELECT `+summaryColumns+` FROM listed_app_summaries s
+	rows, err := w.db.pool.Query(ctx, `SELECT `+summaryColumns+` FROM app_summaries($2, '', 'dev', NULL,
+			ARRAY(SELECT app_id FROM st2_app_owners WHERE github_id = $1)) s
 		JOIN st2_app_owners o ON o.app_id = s.id
 		JOIN apps a ON a.id = s.id AND a.developer_id = o.developer_id
-		WHERE o.github_id = $1 ORDER BY s.id`, githubID)
+		WHERE o.github_id = $1 ORDER BY s.id`, githubID, catalog.DefaultABI)
 	if err != nil {
 		return nil, err
 	}

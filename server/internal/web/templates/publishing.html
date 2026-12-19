@@ -1,0 +1,104 @@
+{{define "publishing-pick"}}
+{{template "head" .}}
+<div class="page-head"><div><h1>Publishing</h1><p class="muted">Publish a NeoSymbian app from its repo's CI, and invite testers to its Dev builds.</p></div></div>
+<section class="panel stack">
+  {{range .Data}}<p><a href="/console/apps/{{.ID}}/publishing"><strong>{{.Name}}</strong></a> <span class="sub">{{.ID}}</span></p>
+  {{else}}<p class="muted">You have no live NeoSymbian apps yet.</p>{{end}}
+</section>
+{{template "foot" .}}
+{{end}}
+
+{{define "publishing"}}
+{{template "head" .}}
+{{$app := .Data.App.ID}}
+<div class="page-head"><div><h1>{{.Data.App.Name}} · Publishing</h1><p class="muted">Merges to the Dev branch publish to Dev (your testers); v* tags send a Stable build to review.</p></div></div>
+{{with .Data.Token}}<section class="panel stack" role="status">
+  <h2>New API token</h2>
+  <p>Copy it now: the store keeps only its hash and won't show it again.</p>
+  <p><code class="digest">{{.}}</code></p>
+  <p class="hint">Store it as a repository secret and give it to the action as <code>token</code>.</p>
+</section>{{end}}
+
+<section class="panel stack">
+  <h2>Repo links</h2>
+  <p class="hint">GitHub Actions publishes with an OIDC token when the repository, workflow file, branch and environment match a link.</p>
+  {{range .Data.Links}}<article class="stack">
+    <div class="row">
+      <div><h3>{{.Repository}}</h3><p class="muted"><code>{{.Workflow}}</code> · Dev from <code>{{.DevBranch}}</code> · Stable from environment <code>{{.Stable}}</code> · {{range $i, $a := .Apps}}{{if $i}}, {{end}}{{$a}}{{end}}</p></div>
+      <form method="post" action="/console/apps/{{$app}}/publishing/links/{{.ID}}/remove"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="button secondary">Remove link</button></form>
+    </div>
+    {{range .Keys}}<p>CI key <strong>{{.Label}}</strong> <code class="digest">{{.PubKey}}</code>
+      {{with .RevokedAt}}<span class="status rejected">revoked {{.Format "2006-01-02"}}</span>{{else}}<span class="status live">active</span>
+      <form method="post" action="/console/apps/{{$app}}/publishing/keys/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="button secondary">Revoke</button></form>{{end}}</p>
+    {{else}}<p class="muted">No CI key yet.</p>{{end}}
+    <form class="stack" method="post" action="/console/apps/{{$app}}/publishing/links/{{.ID}}/keys">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <div class="fields">
+        <label><span>Label</span><input required name="label" maxlength="64" placeholder="GitHub Actions"></label>
+        <label><span>CI public key (64 hex digits)</span><input required name="pubkey" maxlength="100" class="mono"></label>
+      </div>
+      <p class="hint">Make one with <code>npk-pack keygen</code>; the seed goes in a repository secret. A link has one active CI key: revoke the current one first.</p>
+      <div><button class="button">Add CI key</button></div>
+    </form>
+  </article>{{else}}<p class="muted">No repo is linked to this app.</p>{{end}}
+  <form class="stack" method="post" action="/console/apps/{{$app}}/publishing/links">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="fields">
+      <label><span>Repository (owner/repo)</span><input required name="repository" maxlength="200" placeholder="octo/notes"></label>
+      <label><span>Workflow file</span><input required name="workflow" maxlength="200" value=".github/workflows/neostore.yml"></label>
+      <label><span>Dev branch</span><input required name="dev_branch" maxlength="255" value="main"></label>
+      <label><span>Stable environment</span><input required name="stable_env" maxlength="255" value="neostore"></label>
+    </div>
+    <fieldset><legend>Apps the repo builds</legend>{{range .Data.Apps}}<label class="check"><input type="checkbox" name="app" value="{{.ID}}"{{if eq .ID $app}} checked{{end}}> {{.Name}}</label>{{end}}</fieldset>
+    <div><button class="button">Link repository</button></div>
+  </form>
+</section>
+
+<section class="panel stack">
+  <h2>API tokens</h2>
+  <p class="hint">For CI other than GitHub Actions. A token upload may name its own source, which the store marks "not verified".</p>
+  {{if .Data.Tokens}}<div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">Label</th><th scope="col">Apps</th><th scope="col">Channels</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>{{range .Data.Tokens}}<tr>
+      <td><strong>{{with .Label}}{{.}}{{else}}token #{{.ID}}{{end}}</strong></td>
+      <td>{{range $i, $a := .Apps}}{{if $i}}, {{end}}{{$a}}{{end}}</td>
+      <td>{{range $i, $c := .Channels}}{{if $i}}, {{end}}{{$c}}{{end}}</td>
+      <td>{{with .LastUsedAt}}{{.Format "2006-01-02"}}{{else}}never{{end}}</td>
+      <td>{{.ExpiresAt.Format "2006-01-02"}}</td>
+      <td class="end">{{with .RevokedAt}}<span class="status rejected">revoked {{.Format "2006-01-02"}}</span>{{else}}<form method="post" action="/console/apps/{{$app}}/publishing/tokens/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="button secondary">Revoke</button></form>{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>{{end}}
+  <form class="stack" method="post" action="/console/apps/{{$app}}/publishing/tokens">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="fields">
+      <label><span>Label</span><input name="label" maxlength="64" placeholder="Release CI"></label>
+      <label><span>Expires after (days, at most 365)</span><input required name="days" type="number" min="1" max="365" value="90"></label>
+    </div>
+    <fieldset><legend>Apps</legend>{{range .Data.Apps}}<label class="check"><input type="checkbox" name="app" value="{{.ID}}"{{if eq .ID $app}} checked{{end}}> {{.Name}}</label>{{end}}</fieldset>
+    <fieldset><legend>Channels</legend><label class="check"><input type="checkbox" name="channel" value="dev" checked> Dev</label><label class="check"><input type="checkbox" name="channel" value="stable"> Stable</label></fieldset>
+    <div><button class="button">Create token</button></div>
+  </form>
+</section>
+
+<section class="panel stack">
+  <h2>Testers</h2>
+  <p class="hint">Dev builds show only on phones holding an invite code of this app. A tester enters the code in NeoStore Settings → Join a test, or opens its link.</p>
+  {{if .Data.Codes}}<div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">Code</th><th scope="col">Link</th><th scope="col">Uses</th><th scope="col">Expires</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>{{range .Data.Codes}}<tr>
+      <td><code>{{.Code}}</code></td>
+      <td><code>neostore://test/{{.Code}}</code></td>
+      <td class="num">{{.Uses}}</td>
+      <td>{{with .ExpiresAt}}{{.Format "2006-01-02"}}{{else}}never{{end}}</td>
+      <td class="end">{{with .RevokedAt}}<span class="status rejected">revoked {{.Format "2006-01-02"}}</span>{{else}}<form method="post" action="/console/apps/{{$app}}/publishing/testers/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="button secondary">Revoke</button></form>{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  <p class="hint">Uses counts the store requests that carried the code, not phones.</p>{{end}}
+  <form class="stack" method="post" action="/console/apps/{{$app}}/publishing/testers">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="fields"><label><span>Expires after (days, empty: never)</span><input name="days" type="number" min="1" max="365"></label></div>
+    <div><button class="button">Create invite code</button></div>
+  </form>
+</section>
+{{template "foot" .}}
+{{end}}
