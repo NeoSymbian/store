@@ -304,6 +304,27 @@ neostore admin uid-range --github-id ID [--another]
 `neostore admin import` also accepts an `.npk` `release.package` on a `neo`
 listing, signed by a registered key.
 
+## Publishing from CI (ST17)
+
+`POST /v1/ci/releases?channel=dev|stable` takes an `.npk` from a third-party
+repo's CI (docs `apps/store-ci-publishing.md`, NS19). `Authorization: Bearer`
+carries a GitHub Actions OIDC token (audience = `STORE_WEB_ORIGIN`) or an
+`nst_` API token; `X-Neo-Notes` the release notes (base64, at most 4 KB);
+`X-Neo-Source` an unverified source link (API tokens only). The reply is
+`{release, app, version, code, channel, state: approved|review, url}`, or
+`{error}` with 401, 403, 404, 409, 400, 413 or 429. Links, CI keys and tokens
+are made from the CLI until the console's Publishing page (ST18):
+
+```sh
+neostore admin ci-link add --github-id ID --repository OWNER/REPO --repository-id ID \
+  --workflow .github/workflows/neostore.yml [--dev-branch main] [--env neostore] --app SLUG [--app SLUG...]
+neostore admin ci-link ls [--github-id ID]
+neostore admin ci-link rm LINK
+neostore admin ci-key add --link LINK --pubkey HEX_OR_BASE64 --label "CI"
+neostore admin token new --github-id ID --app SLUG... --channel dev|stable... [--days 90]
+neostore admin token revoke TOKEN_ID
+```
+
 ## Console pages
 
 The console follows the canvas Store page's `store-web-*` boards. Its sidebar

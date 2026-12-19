@@ -82,7 +82,20 @@ func (w *Workflow) MachineRelease(ctx context.Context, body io.Reader, channel s
 	defer func() { <-w.uploads }()
 	var stepErr error
 	err := catalog.WithPreparedPackage(body, "upload.npk", func(release catalog.PreparedRelease, original io.Reader) error {
-		result, stepErr = w.machineRelease(ctx, release, original, channel, ts, sig, source)
+		pub, err1 := hex.DecodeString(release.SignerKey)
+		sum, err2 := hex.DecodeString(release.SHA256)
+		if release.Format == "npk" && (err1 != nil || err2 != nil || len(pub) != ed25519.PublicKeySize || len(sum) != 32 ||
+			!ed25519.Verify(pub, UploadMessage([32]byte(sum), channel, ts), sig)) {
+			stepErr = fmt.Errorf("%w: the upload signature does not match the package's signing key", ErrReviewInvalid)
+			return stepErr
+		}
+		result, stepErr = w.publishBuild(ctx, release, original, buildUpload{channel: channel, source: source,
+			sourceVerified: true, approve: func(owner, system int64, _ catalog.PreparedRelease) string {
+				if owner == system {
+					return "Automatic: a system developer release on the Dev channel (NS18)."
+				}
+				return ""
+			}})
 		return stepErr
 	})
 	if stepErr != nil {
@@ -94,17 +107,27 @@ func (w *Workflow) MachineRelease(ctx context.Context, body io.Reader, channel s
 	return result, nil
 }
 
-func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedRelease, original io.Reader, channel string, ts int64, sig []byte, source MachineSource) (MachineResult, error) {
+// buildUpload says how publishBuild takes a build's package: from `neo publish` (NS18) or from a repo's CI (NS19).
+type buildUpload struct {
+	channel        string
+	source         MachineSource // URL: the release's source; Licence: a built-in app's first release (NS18 only)
+	notes          string
+	sourceVerified bool
+	// approve returns the note of an automatic approval, or "" to leave the release in review.
+	approve func(owner, system int64, release catalog.PreparedRelease) string
+	// authorize is set for a CI upload: it checks the repo link or API token in the signer's transaction (app is the
+	// listing, keyID the package's signing key). A CI upload supersedes the app's open CI submission, is rate limited,
+	// skips the console's submit quota and leaves a 'ci_upload' audit row with ciNote.
+	authorize func(ctx context.Context, tx pgx.Tx, app string, owner, keyID int64) error
+	ciNote    string
+}
+
+// publishBuild makes a submission of a build's verified package and submits it; approve may approve it at once.
+func (w *Workflow) publishBuild(ctx context.Context, release catalog.PreparedRelease, original io.Reader, up buildUpload) (MachineResult, error) {
 	result := MachineResult{Code: release.Code,
 		Version: fmt.Sprintf("%d.%d.%d", release.Version[0], release.Version[1], release.Version[2])}
 	if release.Format != "npk" {
 		return result, fmt.Errorf("%w: builds upload .npk packages only", ErrReviewInvalid)
-	}
-	pub, err1 := hex.DecodeString(release.SignerKey)
-	sum, err2 := hex.DecodeString(release.SHA256)
-	if err1 != nil || err2 != nil || len(pub) != ed25519.PublicKeySize || len(sum) != 32 ||
-		!ed25519.Verify(pub, UploadMessage([32]byte(sum), channel, ts), sig) {
-		return result, fmt.Errorf("%w: the upload signature does not match the package's signing key", ErrReviewInvalid)
 	}
 	system, err := w.db.SystemDeveloper(ctx)
 	if err != nil {
@@ -115,7 +138,8 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 	listed := true
 	err = pgx.BeginFunc(ctx, w.db.pool, func(tx pgx.Tx) error {
 		var err error
-		if _, owner, err = npkSigner(ctx, tx, release); err != nil {
+		var keyID int64
+		if keyID, owner, err = npkSigner(ctx, tx, release); err != nil {
 			return fmt.Errorf("%w: %w", ErrReviewInvalid, err)
 		}
 		var suspended bool
@@ -130,7 +154,7 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 		err = tx.QueryRow(ctx, `SELECT a.id, a.licence, COALESCE(a.category_id, '') FROM apps a
 			JOIN st2_app_owners o ON o.app_id = a.id AND o.developer_id = a.developer_id
 			WHERE a.app_key = $1 AND o.github_id = $2`, release.Key, owner).Scan(&result.App, &licence, &category)
-		if errors.Is(err, pgx.ErrNoRows) && owner == system && release.UID >= npk.SystemFirstUID && release.UID <= npk.SystemLastUID {
+		if errors.Is(err, pgx.ErrNoRows) && up.authorize == nil && owner == system && release.UID >= npk.SystemFirstUID && release.UID <= npk.SystemLastUID {
 			listed = false // a system app's first release makes its listing (ST16)
 			return nil
 		}
@@ -138,11 +162,15 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 			return fmt.Errorf("%w: no listing of yours has the app key %q; publish its first release from the console",
 				ErrReviewNotFound, release.Key)
 		}
-		return err
+		if err != nil || up.authorize == nil {
+			return err
+		}
+		return up.authorize(ctx, tx, result.App, owner, keyID)
 	})
 	if err != nil {
 		return result, err
 	}
+	source := up.source
 	if !listed && (source.Licence == "" || source.URL == "") {
 		return result, fmt.Errorf("%w: a built-in app's first release needs its licence and source", ErrReviewInvalid)
 	}
@@ -150,7 +178,11 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 		result.App, licence = release.Key, source.Licence
 	}
 
-	if listed && owner == system && category == SystemCategory {
+	if up.authorize != nil {
+		if err := w.ciOpen(ctx, owner, result.App); err != nil {
+			return result, err
+		}
+	} else if listed && owner == system && category == SystemCategory {
 		// a build that died mid-upload leaves its draft, and an open draft blocks the next one; built-in apps take
 		// builds only (no console drafts), so the leftover is dropped
 		var stale int64
@@ -173,8 +205,9 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 			return result, w.discardAfter(ctx, owner, id, err)
 		}
 	}
-	release.Channel = channel
-	release.Input = catalog.ReleaseInput{Source: "neo publish (signed upload)", Licence: licence}
+	release.Channel = up.channel
+	release.Input = catalog.ReleaseInput{Source: "neo publish (signed upload)", Licence: licence, Notes: up.notes,
+		SourceUnverified: !up.sourceVerified}
 	if source.URL != "" {
 		release.Input.Source = source.URL
 	}
@@ -185,12 +218,11 @@ func (w *Workflow) machineRelease(ctx context.Context, release catalog.PreparedR
 	if err := w.attach(ctx, owner, id, "package", release.Media(), original, &release); err != nil {
 		return result, w.discardAfter(ctx, owner, id, err)
 	}
-	if err := w.submit(ctx, owner, id, owner != system); err != nil {
+	if err := w.submit(ctx, owner, id, up.authorize == nil && owner != system, up.ciNote); err != nil {
 		return result, w.discardAfter(ctx, owner, id, err)
 	}
 	result.Status = "pending"
-	if owner == system {
-		note := "Automatic: a system developer release on the Dev channel (NS18)."
+	if note := up.approve(owner, system, release); note != "" {
 		if err := w.Decide(ctx, owner, login, id, "approve", note, catalog.SystemCapabilities(release.Capabilities)); err != nil {
 			return result, err
 		}

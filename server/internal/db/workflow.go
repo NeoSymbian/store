@@ -46,10 +46,13 @@ type Workflow struct {
 	key     ed25519.PrivateKey
 	uploads chan struct{}
 	artwork chan struct{}
+	// CI uploads an hour per app and a day per developer (NS19).
+	ciLimits [2]int
 }
 
 func NewWorkflow(database *DB, storage ReviewStorage, key ed25519.PrivateKey) *Workflow {
-	return &Workflow{db: database, storage: storage, key: key, uploads: make(chan struct{}, 2), artwork: make(chan struct{}, 1)}
+	return &Workflow{db: database, storage: storage, key: key, uploads: make(chan struct{}, 2), artwork: make(chan struct{}, 1),
+		ciLimits: [2]int{30, 200}}
 }
 
 type ListingEdit struct {
@@ -446,11 +449,12 @@ func (w *Workflow) Revise(ctx context.Context, githubID, id int64) (int64, error
 // Submit serializes with operator imports and accepts only the author's latest
 // draft based on the current published listing.
 func (w *Workflow) Submit(ctx context.Context, githubID, id int64) error {
-	return w.submit(ctx, githubID, id, true)
+	return w.submit(ctx, githubID, id, true, "")
 }
 
-// submit is Submit; limited applies the 20-a-day rate limit (the system developer's builds skip it, NS18).
-func (w *Workflow) submit(ctx context.Context, githubID, id int64, limited bool) error {
+// submit is Submit; limited applies the 20-a-day rate limit (the system developer's builds and CI uploads skip it,
+// NS18/NS19). A CI upload's submit also writes its 'ci_upload' audit row with ciNote, which keeps it out of the count.
+func (w *Workflow) submit(ctx context.Context, githubID, id int64, limited bool, ciNote string) error {
 	err := pgx.BeginFunc(ctx, w.db.pool, func(tx pgx.Tx) error {
 		if err := workflowLock(ctx, tx, importLock); err != nil {
 			return err
@@ -464,7 +468,9 @@ func (w *Workflow) submit(ctx context.Context, githubID, id int64, limited bool)
 		}
 		var submittedToday int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM st2_audit
-			WHERE actor_id = $1 AND action = 'submit' AND created_at >= now() - interval '24 hours'`, githubID).Scan(&submittedToday); err != nil {
+			WHERE actor_id = $1 AND action = 'submit' AND created_at >= now() - interval '24 hours'
+			AND NOT EXISTS (SELECT 1 FROM st2_audit c WHERE c.revision_id = st2_audit.revision_id AND c.action = 'ci_upload')`,
+			githubID).Scan(&submittedToday); err != nil {
 			return err
 		}
 		if limited && submittedToday >= 20 {
@@ -472,6 +478,11 @@ func (w *Workflow) submit(ctx context.Context, githubID, id int64, limited bool)
 		}
 		if _, err := tx.Exec(ctx, "UPDATE st2_submissions SET status = 'pending', updated_at = now() WHERE id = $1", id); err != nil {
 			return err
+		}
+		if ciNote != "" {
+			if err := workflowAudit(ctx, tx, &id, githubID, item.Slug, "ci_upload", ciNote); err != nil {
+				return err
+			}
 		}
 		return workflowAudit(ctx, tx, &id, githubID, item.Slug, "submit", "")
 	})

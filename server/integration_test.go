@@ -283,6 +283,7 @@ func TestCatalogueStack(t *testing.T) {
 	checkWebPublication(t, ctx, repo, blobs, privateKey)
 	checkNPKAndRatings(t, ctx, repo, blobs, privateKey)
 	checkSystemChannels(t, ctx, repo, blobs, privateKey)
+	checkCIPublishing(t, ctx, repo, blobs, privateKey, databaseURL)
 	checkClassicCatalogue(t, ctx, repo, blobs, privateKey)
 }
 

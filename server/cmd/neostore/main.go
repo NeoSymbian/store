@@ -26,7 +26,11 @@ import (
 const usage = "usage: neostore {serve | migrate | admin keygen --out PATH | admin import --file PATH | " +
 	"admin bind-app --app SLUG --github-id ID | admin dev-key add --github-id ID --pubkey KEY --label TEXT | " +
 	"admin dev-key revoke --pubkey KEY | admin uid-range --github-id ID [--another] | admin system-uids --github-id ID | " +
-	"admin compat --file GRADES.json [--apply | --propose] [--source TEXT]}"
+	"admin compat --file GRADES.json [--apply | --propose] [--source TEXT] | " +
+	"admin ci-link add --github-id ID --repository OWNER/REPO --repository-id ID --workflow PATH [--dev-branch main] " +
+	"[--env neostore] --app ID [--app ID...] | admin ci-link ls [--github-id ID] | admin ci-link rm ID | " +
+	"admin ci-key add --link ID --pubkey KEY --label TEXT | " +
+	"admin token new --github-id ID --app ID... --channel dev|stable... [--days 90] | admin token revoke ID}"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -72,6 +76,12 @@ func run(ctx context.Context, args []string) error {
 		return compat(ctx, args[2:], os.Stdout)
 	case len(args) >= 2 && args[0] == "admin" && args[1] == "system-uids":
 		return systemUIDs(ctx, args[2:])
+	case len(args) >= 3 && args[0] == "admin" && args[1] == "ci-link":
+		return ciLink(ctx, args[2], args[3:])
+	case len(args) >= 3 && args[0] == "admin" && args[1] == "ci-key" && args[2] == "add":
+		return ciKey(ctx, args[3:])
+	case len(args) >= 3 && args[0] == "admin" && args[1] == "token":
+		return apiToken(ctx, args[2], args[3:])
 	default:
 		return errors.New(usage)
 	}

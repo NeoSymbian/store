@@ -129,12 +129,13 @@ func importRelease(ctx context.Context, tx pgx.Tx, appID string, release catalog
 	err = tx.QueryRow(ctx, `INSERT INTO releases
 		(app_id, code, major, minor, build, format, sha256, controller, requested_caps, provenance, licence,
 		 redistribution_proof, approver, notes, status, abi, devices, dev_key_id, approved_system_caps, channel, min_protocol,
-		 compat)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'pending', $15, $16, $17, $18, $19, $20, $21)
+		 compat, source_verified)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'pending', $15, $16, $17, $18, $19, $20, $21, NOT $22)
 		RETURNING id`,
 		appID, code, major, minor, build, release.Format, release.SHA256, release.Metadata, capabilities,
 		release.Input.Source, release.Input.Licence, release.Proof, release.Input.ApprovedBy, release.Input.Notes,
-		abi, devices, devKeyID, approvedCaps, channel(release.Channel), protocol, release.Input.Compat).
+		abi, devices, devKeyID, approvedCaps, channel(release.Channel), protocol, release.Input.Compat,
+		release.Input.SourceUnverified).
 		Scan(&releaseID)
 	if err != nil {
 		return err
