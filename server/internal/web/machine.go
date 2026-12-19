@@ -3,6 +3,7 @@
 package web
 
 import (
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/NeoSymbian/store/server/internal/auth"
+	"github.com/NeoSymbian/store/server/internal/ci"
 	"github.com/NeoSymbian/store/server/internal/db"
 	"github.com/NeoSymbian/store/server/internal/npk"
 )
@@ -52,6 +54,57 @@ func (s *Site) MachineUpload(now func() time.Time) http.Handler {
 			machineError(w, status, message)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(result)
+	})
+}
+
+// NotesHeader carries a CI upload's release notes, base64 (NS19).
+const NotesHeader = "X-Neo-Notes"
+
+// CIUpload serves POST /v1/ci/releases?channel=dev|stable (NS19): an .npk from a repo's CI, authorised by a GitHub
+// OIDC token or an API token in "Authorization: Bearer". origin makes the app's page URL in the reply.
+func (s *Site) CIUpload(verifier *ci.Verifier, origin string, now func() time.Time) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || bearer == "" {
+			machineError(w, http.StatusUnauthorized, "send Authorization: Bearer <GitHub OIDC token or nst_ API token>")
+			return
+		}
+		notes, err := base64.StdEncoding.DecodeString(r.Header.Get(NotesHeader))
+		if err != nil || len(notes) > db.MaxNotes {
+			machineError(w, http.StatusBadRequest, NotesHeader+" must be base64 of at most 4 KB of text")
+			return
+		}
+		upload := db.CIUpload{Channel: r.URL.Query().Get("channel"), Notes: string(notes), Source: r.Header.Get(SourceHeader)}
+		if ci.IsToken(bearer) {
+			upload.Token = bearer
+		} else {
+			claims, err := verifier.Verify(r.Context(), bearer, now())
+			if err != nil {
+				machineError(w, http.StatusUnauthorized, err.Error())
+				return
+			}
+			if upload.Source != "" {
+				machineError(w, http.StatusBadRequest, SourceHeader+" is for API tokens; an OIDC upload's source comes from its token")
+				return
+			}
+			upload.Claims = &claims
+		}
+		result, err := s.workflow.CIRelease(r.Context(), http.MaxBytesReader(w, r.Body, npk.MaxPackage), upload)
+		if err != nil {
+			status := reviewStatus(err)
+			message := err.Error()
+			if status == http.StatusInternalServerError {
+				slog.Error("Store CI upload failed", "error", err)
+				message = "the store could not complete this upload"
+			}
+			machineError(w, status, message)
+			return
+		}
+		result.URL = origin + "/apps/" + result.App
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(result)

@@ -53,6 +53,7 @@ type Workflow interface {
 	SetSuspended(ctx context.Context, adminID, githubID int64, suspended bool, note string) error
 	SetAdmin(ctx context.Context, ownerID, githubID int64, admin bool, note string) error
 	MachineRelease(ctx context.Context, body io.Reader, channel string, ts int64, sig []byte, now time.Time, source db.MachineSource) (db.MachineResult, error)
+	CIRelease(ctx context.Context, body io.Reader, upload db.CIUpload) (db.CIResult, error)
 	DevReleases(ctx context.Context) ([]db.DevRelease, error)
 	Promote(ctx context.Context, ownerID int64, appID, abi string, code uint64) error
 }
@@ -523,7 +524,9 @@ func reviewStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, db.ErrReviewQuota):
 		return http.StatusTooManyRequests
-	case errors.Is(err, errForbidden), errors.Is(err, errSelfApproval):
+	case errors.Is(err, db.ErrUnauthorized):
+		return http.StatusUnauthorized
+	case errors.Is(err, errForbidden), errors.Is(err, errSelfApproval), errors.Is(err, db.ErrForbidden):
 		return http.StatusForbidden
 	default:
 		return http.StatusInternalServerError

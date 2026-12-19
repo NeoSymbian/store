@@ -54,6 +54,11 @@ func ParsePublicKey(text string) ([]byte, error) {
 
 // AddKey registers a signing key for a developer.
 func (d *DB) AddKey(ctx context.Context, githubID int64, pub []byte, label string) error {
+	return d.addKey(ctx, githubID, pub, label, nil)
+}
+
+// addKey registers a developer key, or with a link a CI key that signs only that link's apps (NS19).
+func (d *DB) addKey(ctx context.Context, githubID int64, pub []byte, label string, link *int64) error {
 	label = strings.TrimSpace(label)
 	if githubID <= 0 || len(pub) != ed25519.PublicKeySize || label == "" || len(label) > 64 || strings.ContainsRune(label, 0) {
 		return fmt.Errorf("%w: a key and a label of at most 64 bytes are required", ErrReviewInvalid)
@@ -62,15 +67,21 @@ func (d *DB) AddKey(ctx context.Context, githubID int64, pub []byte, label strin
 		if err := workflowLock(ctx, tx, uidLock); err != nil {
 			return err
 		}
+		// CI keys don't count: a link has at most one (NS19)
 		var active int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM developer_keys WHERE github_id = $1 AND revoked_at IS NULL`,
-			githubID).Scan(&active); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM developer_keys WHERE revoked_at IS NULL
+			AND CASE WHEN $2::bigint IS NULL THEN github_id = $1 AND kind = 'dev' ELSE link_id = $2 END`,
+			githubID, link).Scan(&active); err != nil {
 			return err
+		}
+		if link != nil && active > 0 {
+			return fmt.Errorf("%w: the link has an active CI key; revoke it first", ErrReviewConflict)
 		}
 		if active >= maxActiveKeys {
 			return fmt.Errorf("%w: revoke a key before adding more than %d", ErrReviewQuota, maxActiveKeys)
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO developer_keys (github_id, pubkey, label) VALUES ($1, $2, $3)`, githubID, pub, label)
+		_, err := tx.Exec(ctx, `INSERT INTO developer_keys (github_id, pubkey, label, kind, link_id)
+			VALUES ($1, $2, $3, CASE WHEN $4::bigint IS NULL THEN 'dev' ELSE 'ci' END, $4)`, githubID, pub, label, link)
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return fmt.Errorf("%w: this key is already registered", ErrReviewConflict)
