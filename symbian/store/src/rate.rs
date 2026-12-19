@@ -25,10 +25,11 @@ const MINE: &str = "C:\\private\\e0009001\\ratings.txt";
 
 #[derive(Default)]
 pub struct Ratings {
-    key: Option<DeviceKey>,
+    /// Also signs app reports ([`crate::report`]).
+    pub(crate) key: Option<DeviceKey>,
     mine: MyRatings,
     /// The server's clock minus the phone's, in seconds (from the last reply's `Date`).
-    skew: i64,
+    pub(crate) skew: i64,
     /// The Reviews page: what the server sent, the next page's cursor, and the path last asked for (an older
     /// answer, after a sort change, is dropped).
     reviews: Vec<Review>,

@@ -710,4 +710,81 @@ fn boards() {
     s.set_mine_editable(true);
     s.set_rated(true);
     shot_.shoot("store-review-mine");
+    s.set_rated(false);
+
+    // grades (ST21, NS24): a classic app's Pixel run on its page, and the filter's grade chips
+    reset(&s);
+    let mut fb = frozen_detail(&c);
+    fb.releases.push(store_core::Release {
+        sha256: fb.app.sha256.clone(),
+        compat: Some(store_core::Compat {
+            grade: "B".into(),
+            issues: vec![
+                "No sound yet".into(),
+                "The high-score screen needs the Navigator pad".into(),
+            ],
+            tested_build: "2026-12-16-quokkabat".into(),
+            tested_at: "2026-12-16".into(),
+            device: "Pixel 3a XL".into(),
+        }),
+        ..Default::default()
+    });
+    set_app(ui, &c, &fb, "Games", None);
+    shot_.shoot("store-compat-issues");
+    let mut xp = frozen_detail(&c);
+    xp.releases.push(store_core::Release {
+        sha256: xp.app.sha256.clone(),
+        compat: Some(store_core::Compat {
+            grade: "D".into(),
+            issues: vec!["Fails at start: AKNSKINS.DLL ordinal 312 is missing".into()],
+            tested_build: "2026-12-16-quokkabat".into(),
+            tested_at: "2026-12-16".into(),
+            device: "Pixel 3a XL".into(),
+        }),
+        ..Default::default()
+    });
+    set_app(ui, &c, &xp, "Games", None);
+    shot_.shoot("store-compat-fails");
+    set_app(ui, &c, &frozen_detail(&c), "Games", None);
+    shot_.shoot("store-compat-untested");
+    s.set_page(0);
+    s.set_tab(2);
+    s.set_filter_only(2);
+    s.set_filter_grade(2);
+    s.set_filter_show("Show 6 apps".into());
+    s.set_filter_open(true);
+    shot_.shoot("store-compat-filter");
+    s.set_filter_open(false);
+    s.set_filter_only(0);
+    s.set_filter_grade(0);
+    shot_.tick();
+
+    // reports (ST21): ⋮ → Report on the app page, the sheet for each kind, then the tracker
+    set_app(ui, &c, &fb, "Games", None);
+    s.set_can_report(true);
+    shot_.press(1080.0 - 72.0, 72.0, 80);
+    shot_.shoot("store-report-menu");
+    shot_.press(540.0, 1900.0, 80);
+    shot_.tick();
+    s.set_report_kind(1);
+    s.set_report_text(
+        "The game starts, but the screen stays black after the intro. Pixel 3a XL, build 2026-12-16-quokkabat."
+            .into(),
+    );
+    s.set_report_email("".into());
+    s.set_report_open(true);
+    shot_.shoot("store-report");
+    s.set_report_kind(0);
+    s.set_report_text(
+        "I hold the rights to this game and did not agree to its publication. Please remove it."
+            .into(),
+    );
+    s.set_report_email("rights@example.org".into());
+    shot_.shoot("store-report-rights");
+    s.set_report_open(false);
+    shot_.tick();
+    s.set_report_tracker("NSR-7KQ2MD".into());
+    s.set_report_url("https://store.neosymbian.org/r/NSR-7KQ2MD?t=Zk3x9QpL2mVb7RtW1yNc4hJd".into());
+    s.set_report_done_open(true);
+    shot_.shoot("store-report-sent");
 }

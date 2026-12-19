@@ -2,7 +2,7 @@
 //! NEOSTORE's model (docs apps/store.md ST7, NS17), no_std + alloc and tested on the host: the API's JSON
 //! ([`model`]), the offline index cache ([`cache`]), search, filters and Updates ([`catalog`]), the install flow
 //! that every install goes through, from the store or from Files ([`flow`]), the app's settings ([`settings`]), and
-//! ratings with the device key (ST8, [`rating`]).
+//! ratings with the device key (ST8, [`rating`]) and reports on apps (ST21, [`report`]).
 #![no_std]
 extern crate alloc;
 
@@ -15,10 +15,11 @@ pub mod flow;
 pub mod json;
 pub mod model;
 pub mod rating;
+pub mod report;
 pub mod settings;
 pub mod text;
 
-pub use model::{Category, Detail, Featured, Platform, Release, Summary};
+pub use model::{Category, Compat, Detail, Featured, Platform, Release, Summary};
 
 /// NEOSTORE's UID (and SID): its private folder is `C:\private\e0009001\`.
 pub const UID: u32 = 0xE000_9001;

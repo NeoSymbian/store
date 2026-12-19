@@ -14,7 +14,7 @@ use e32::process::Process;
 use e32::sync::{Mutex, Semaphore};
 use e32::sys::{TPtr8, TPtrC8};
 use inst_client::Client;
-use storeget_ipc::{FINISHED, NAME, ORIGIN, SID, VERSION, op};
+use storeget_ipc::{FINISHED, MAX_REPLY, NAME, ORIGIN, SID, VERSION, op};
 
 const STACK: i32 = 32 << 10;
 const KERR_NOT_FOUND: i32 = -1;
@@ -61,6 +61,11 @@ pub enum Job {
         path: String,
         body: String,
     },
+    /// A signed app report's JSON to `ORIGIN + path`, with the reply (storeget-ipc 1.2 POST_REPLY, ST21).
+    Report {
+        path: String,
+        body: String,
+    },
 }
 
 pub struct Got {
@@ -83,6 +88,8 @@ pub enum Done {
     Watched(Result<i32, i32>),
     Listed(Result<String, i32>),
     Posted(Result<(), i32>),
+    /// The report's reply body (its tracker), or the error.
+    Reported(Result<Vec<u8>, i32>),
 }
 
 #[derive(Default)]
@@ -219,6 +226,11 @@ impl Worker {
                 s.check(&r);
                 self.push(Done::Posted(r));
             }
+            Job::Report { path, body } => {
+                let r = s.get().and_then(|g| g.post_reply(&path, &body));
+                s.check(&r);
+                self.push(Done::Reported(r));
+            }
         }
     }
 
@@ -274,6 +286,7 @@ fn failed(job: Job, e: i32) -> Done {
         Job::Install { .. } | Job::Uninstall(_) => Done::Watched(Err(e)),
         Job::List => Done::Listed(Err(e)),
         Job::Post { .. } => Done::Posted(Err(e)),
+        Job::Report { .. } => Done::Reported(Err(e)),
     }
 }
 
@@ -307,7 +320,7 @@ impl Sessions {
     }
 }
 
-/// storeget-ipc 1.1's client (only NEOSTORE may use STOREGET, so it lives here).
+/// storeget-ipc 1.2's client (only NEOSTORE may use STOREGET, so it lives here).
 pub struct Get(Session);
 
 impl Get {
@@ -376,6 +389,24 @@ impl Get {
         let mut args = TIpcArgs::new();
         args.desc8(0, &u).desc8(1, &b);
         self.0.send_receive(op::POST, &args).map(drop)
+    }
+
+    /// POST `body` (JSON) to `ORIGIN + path` and read the reply (at most [`MAX_REPLY`] bytes): its body for a 2xx
+    /// reply, else the HTTP status as `http_error`. An older STOREGET (1.1) answers `KErrNotSupported`.
+    pub fn post_reply(&self, path: &str, body: &str) -> Result<Vec<u8>, i32> {
+        let url = alloc::format!("{ORIGIN}{path}");
+        let (u, b) = (TPtrC8::new(url.as_bytes()), TPtrC8::new(body.as_bytes()));
+        // on the heap: the worker's stack is 32 KB
+        let mut reply = vec![0u8; MAX_REPLY];
+        let n = {
+            let mut o = TPtr8::new(&mut reply);
+            let mut args = TIpcArgs::new();
+            args.desc8(0, &u).desc8(1, &b).des8(2, &mut o);
+            self.0.send_receive(op::POST_REPLY, &args)?;
+            o.len()
+        };
+        reply.truncate(n);
+        Ok(reply)
     }
 
     /// Start downloading `/dl/{sha256}`: the job id.

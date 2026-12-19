@@ -16,6 +16,31 @@ pub enum Only {
     Classic,
 }
 
+/// The filter's grade chips for classic apps (NS24): any, Works well (A), Works (A or B), Not tested yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Grade {
+    #[default]
+    Any,
+    Good,
+    Works,
+    Untested,
+}
+
+impl Grade {
+    /// The chips' order.
+    pub const ALL: [Grade; 4] = [Grade::Any, Grade::Good, Grade::Works, Grade::Untested];
+
+    /// Does a classic app with this grade pass?
+    pub fn keeps(self, grade: Option<&str>) -> bool {
+        match self {
+            Grade::Any => true,
+            Grade::Good => grade == Some("A"),
+            Grade::Works => matches!(grade, Some("A" | "B")),
+            Grade::Untested => matches!(grade, None | Some("untested")),
+        }
+    }
+}
+
 /// The Apps/Games lists' filter (the `filter` board), plus the settings' "Show Classic S60 apps".
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Filter {
@@ -27,6 +52,8 @@ pub struct Filter {
     /// Stars at least (0 = any).
     pub min_rating: f32,
     pub hide_classic: bool,
+    /// Classic apps only; NeoSymbian apps have no grade and pass.
+    pub grade: Grade,
 }
 
 impl Filter {
@@ -39,6 +66,7 @@ impl Filter {
                 Only::Classic => a.classic(),
             }
             && (self.min_rating <= 0.0 || a.rating.is_some_and(|r| r >= self.min_rating))
+            && (!a.classic() || self.grade.keeps(a.grade.as_deref()))
     }
 
     /// The indices of the apps it keeps, best rated first (then by name): "Sorted by rating".
@@ -250,6 +278,27 @@ pub(crate) mod tests {
             .apply(&idx),
             [2, 1]
         );
+    }
+
+    #[test]
+    fn grade_filter() {
+        let mut idx = sample();
+        idx[1].grade = Some("B".into());
+        idx[2].grade = Some("A".into());
+        idx.push(app("old", "Old", Some(4.0), true, false, "tools"));
+        idx.push(app("bad", "Bad", Some(4.0), true, false, "tools"));
+        idx[7].grade = Some("D".into());
+        let f = |only, grade| Filter {
+            only,
+            grade,
+            ..Filter::default()
+        };
+        assert_eq!(f(Only::Classic, Grade::Any).apply(&idx), [2, 1, 7, 6]); // Bad before Old: by name
+        assert_eq!(f(Only::Classic, Grade::Good).apply(&idx), [2]);
+        assert_eq!(f(Only::Classic, Grade::Works).apply(&idx), [2, 1]);
+        assert_eq!(f(Only::Classic, Grade::Untested).apply(&idx), [6]);
+        // NeoSymbian apps have no grade
+        assert_eq!(f(Only::All, Grade::Good).apply(&idx), [2, 0, 4, 3, 5]);
     }
 
     #[test]

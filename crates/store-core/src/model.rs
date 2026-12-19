@@ -41,6 +41,20 @@ pub struct Summary {
     pub key: Option<String>,
     /// The developer's name: only `/v1/apps/{id}` carries it (the index doesn't); `""` until known.
     pub developer: String,
+    /// A classic release's grade from its Pixel run (NS24): `A`, `B`, `C`, `D` or `untested`; `None` = not graded.
+    pub grade: Option<String>,
+}
+
+/// A classic release's Pixel run (NS24, server `catalog.Compat`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Compat {
+    /// `A` works well, `B` works with issues, `C` starts but is unusable, `D` fails at start, or `untested`.
+    pub grade: String,
+    pub issues: Vec<String>,
+    pub tested_build: String,
+    /// `YYYY-MM-DD`.
+    pub tested_at: String,
+    pub device: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -61,6 +75,8 @@ pub struct Release {
     pub download: String,
     /// The store's detached approval record as received: `(payload, signature)`, both base64.
     pub approval: Option<(String, String)>,
+    /// A classic release's grade and issues (NS24).
+    pub compat: Option<Compat>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -145,6 +161,7 @@ impl Summary {
                 .get("developer")
                 .map(|d| d.text("name"))
                 .unwrap_or_default(),
+            grade: opt(v, "grade"),
         })
     }
 
@@ -238,6 +255,15 @@ fn release(r: &Value) -> Release {
         system_caps: r.strs("approved_system_caps"),
         download: r.text("download"),
         approval,
+        compat: r.get("compat").and_then(|c| {
+            Some(Compat {
+                grade: opt(c, "grade")?,
+                issues: c.strs("issues"),
+                tested_build: c.text("tested_build"),
+                tested_at: c.text("tested_at"),
+                device: c.text("device"),
+            })
+        }),
     }
 }
 
@@ -327,6 +353,32 @@ mod tests {
         let (p, s) = r.approval.as_ref().unwrap();
         assert!(p.starts_with("eyJyZWxlYXNlX2lkIjox") && s.len() == 88);
         assert_eq!(d.histogram, [0; 5]);
+        assert_eq!((d.app.grade.as_ref(), r.compat.as_ref()), (None, None));
+    }
+
+    #[test]
+    fn grades() {
+        let apps =
+            parse_index(br#"[{"id":"a","grade":"B"},{"id":"b","grade":null},{"id":"c"}]"#).unwrap();
+        let g: Vec<_> = apps.iter().map(|a| a.grade.as_deref()).collect();
+        assert_eq!(g, [Some("B"), None, None]);
+        let d = parse_detail(
+            br#"{"id":"a","grade":"B","releases":[{"code":1,"compat":{"grade":"B","issues":["No sound","Slow menus"],"tested_build":"2026-12-16-quokkabat","tested_at":"2026-12-16","device":"Pixel 3a XL"}},{"code":0,"compat":null}]}"#,
+            "en",
+        )
+        .unwrap();
+        let c = d.release().unwrap().compat.as_ref().unwrap();
+        assert_eq!(c.grade, "B");
+        assert_eq!(c.issues, ["No sound", "Slow menus"]);
+        assert_eq!(
+            (
+                c.tested_build.as_str(),
+                c.tested_at.as_str(),
+                c.device.as_str()
+            ),
+            ("2026-12-16-quokkabat", "2026-12-16", "Pixel 3a XL")
+        );
+        assert_eq!(d.releases[1].compat, None);
     }
 
     #[test]

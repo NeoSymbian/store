@@ -230,6 +230,31 @@ pub fn app_info(
     } else {
         String::new()
     };
+    // NS24: the release's Pixel run, else the index's grade; a classic app without either is untested
+    let compat = d.release().and_then(|r| r.compat.as_ref());
+    let grade = match (a.classic(), compat, &a.grade) {
+        (false, ..) => "",
+        (true, Some(c), _) => c.grade.as_str(),
+        (true, None, Some(g)) => g.as_str(),
+        (true, None, None) => "untested",
+    };
+    let (tested, issues) = match compat {
+        Some(c) if c.grade != "untested" => {
+            let parts: Vec<&str> = [&c.device, &c.tested_build, &c.tested_at]
+                .into_iter()
+                .map(String::as_str)
+                .filter(|p| !p.is_empty())
+                .collect();
+            let tested = if parts.is_empty() {
+                String::new()
+            } else {
+                format!("Tested on {}", parts.join(" · "))
+            };
+            let issues: Vec<String> = c.issues.iter().map(|i| format!("•  {i}")).collect();
+            (tested, issues.join("\n"))
+        }
+        _ => (String::new(), String::new()),
+    };
     let installed_line = installed
         .map(|p| {
             format!(
@@ -264,6 +289,9 @@ pub fn app_info(
         classic_line: classic_line.into(),
         installed_line: installed_line.into(),
         histogram: model(histogram),
+        grade: grade.into(),
+        tested: tested.into(),
+        issues: issues.into(),
     }
 }
 
@@ -376,6 +404,42 @@ pub fn chip_rows(names: &[String]) -> ModelRc<ModelRc<SharedString>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grades_on_the_app_page() {
+        let mut d = Detail {
+            app: Summary {
+                platform: store_core::Platform::S60,
+                ..Summary::default()
+            },
+            ..Detail::default()
+        };
+        let info = |d: &Detail| app_info(d, "", None, None);
+        assert_eq!(info(&d).grade, "untested");
+        d.app.grade = Some("B".into());
+        assert_eq!(
+            (info(&d).grade.as_str(), info(&d).tested.as_str()),
+            ("B", "")
+        );
+        d.releases.push(store_core::Release {
+            compat: Some(store_core::Compat {
+                grade: "D".into(),
+                issues: alloc::vec!["Needs AknSkins ordinal 12".into()],
+                device: "Pixel 3a XL".into(),
+                tested_at: "2026-12-16".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let i = info(&d);
+        assert_eq!(
+            (i.grade.as_str(), i.tested.as_str()),
+            ("D", "Tested on Pixel 3a XL · 2026-12-16")
+        );
+        assert_eq!(i.issues, "•  Needs AknSkins ordinal 12");
+        d.app.platform = store_core::Platform::Neo;
+        assert_eq!(info(&d).grade, "");
+    }
 
     #[test]
     fn rows_say_the_boards_words() {
