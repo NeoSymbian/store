@@ -188,6 +188,8 @@ pub fn parse_list(text: &str) -> Vec<Installed> {
                     _ => {}
                 }
             }
+            // inst-ipc 1.0 (an ST13 NEOINST) lists ROM stubs without `system=1`
+            p.system |= parts[5] == "rom";
             Some(p)
         })
         .collect()
@@ -371,5 +373,8 @@ pub(crate) mod tests {
         idx[1].code = 0;
         idx[0].code = 0;
         assert_eq!(updates(&l, &idx), [(0, 0)]);
+        // inst-ipc 1.0: a ROM stub without `system=1` is still a built-in app
+        let old = parse_list("uid=e0008001 name=clock version=0.2.412 drive=Z size=0 source=rom\n");
+        assert!(old[0].system && !old[0].updated() && old[0].code.is_none());
     }
 }

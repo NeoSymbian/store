@@ -27,10 +27,11 @@ const BODY_MAX: usize = 4 << 20;
 /// What a GET is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tag {
-    Index,
+    /// `/v1/index`, asked with Development updates on (true) or off
+    Index(bool),
     Featured,
-    /// `/v1/apps/{id}`
-    Detail(String),
+    /// `/v1/apps/{id}`, and the channel it was asked for (like `Index`)
+    Detail(String, bool),
     /// An app's icon, by app id.
     Icon(String),
     /// An app's screenshot: the app id and its place.

@@ -419,6 +419,12 @@ mod tests {
         .unwrap();
         apply(&pl, &mut p, &mut fs, &mut |_, _| {}).unwrap();
         fs.put("C:\\private\\e0008001\\alarms.dat", b"7:00");
+        // an old client's Uninstall would delete its data: refused, the update stays
+        assert_eq!(
+            crate::uninstall(&mut fs, UID, &mut |_, _| {}).map(|_| ()),
+            Err(crate::Error::Refused)
+        );
+        assert!(fs.exists("C:\\sys\\bin\\NEOCLOCK.EXE"));
         remove_update(&mut fs, UID, &mut |_, _| {}).unwrap();
         assert!(
             !fs.exists("C:\\sys\\bin\\NEOCLOCK.EXE")

@@ -264,6 +264,13 @@ impl Inst {
     }
 
     fn uninstall(&mut self, uid: u32) -> Result<(), Error> {
+        if inst_core::rom_stub(&mut self.fs, uid)?.is_some() {
+            dprintln!(
+                "neoinst: {:08x} is a built-in app: use Remove updates, not Uninstall",
+                uid
+            );
+            return Err(Error::Refused);
+        }
         let sids = inst_core::read_record(&mut self.fs, uid)?.sids;
         self.hold(&sids)?;
         let r = inst_core::uninstall(&mut self.fs, uid, &mut |_, _| {});

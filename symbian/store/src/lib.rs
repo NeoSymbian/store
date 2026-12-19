@@ -705,6 +705,19 @@ fn act(app: &App, ui: &StoreApp, st: &mut State, a: Act) {
                 st.settings.dev = s.get_dev_updates();
                 st.index = cached_index(&st.fs, st.settings.dev);
                 refresh(st);
+                // the app page's and a waiting install's release are the old channel's: asked again
+                st.loaded = false;
+                let mut ids = vec![st.detail.app.id.clone()];
+                ids.extend(st.want.clone());
+                ids.dedup();
+                for id in ids.iter().filter(|i| find(st, i).is_some()) {
+                    st.fetch.post(detail_job(st, id));
+                }
+                // a waiting install of an app this channel's index lacks is dropped
+                if st.want.as_ref().is_some_and(|w| find(st, w).is_none()) {
+                    st.want = None;
+                    next_in_queue(app, ui, st);
+                }
             }
             save(st);
             refill(ui, st);
@@ -775,7 +788,7 @@ fn answer(app: &App, ui: &StoreApp, st: &mut State, i: u16) {
 fn refresh(st: &mut State) {
     st.fetch.post(Job::Get {
         path: format!("v1/index{}", query(st)),
-        tag: Tag::Index,
+        tag: Tag::Index(st.settings.dev),
     });
     st.fetch.post(Job::Get {
         path: "v1/featured".into(),
@@ -894,8 +907,10 @@ fn got(app: &App, ui: &StoreApp, st: &mut State, tag: Tag, r: Result<Got, i32>) 
         rate::clock(st, g);
     }
     match (tag, r) {
+        // asked before Development updates changed: the other channel's, neither cached nor shown
+        (Tag::Index(dev) | Tag::Detail(_, dev), _) if dev != st.settings.dev => {}
         (Tag::Reviews(path), r) => rate::got(ui, st, path, r),
-        (Tag::Index, Ok(g)) => match cache::accept(&g.body, &g.sig) {
+        (Tag::Index(_), Ok(g)) => match cache::accept(&g.body, &g.sig) {
             Some((apps, sig)) => {
                 let (index, sig_path) = cache::paths(st.settings.dev);
                 let _ = write(&st.fs, index, &g.body);
@@ -911,7 +926,7 @@ fn got(app: &App, ui: &StoreApp, st: &mut State, tag: Tag, r: Result<Got, i32>) 
                 }
             }
         },
-        (Tag::Index, Err(e)) => {
+        (Tag::Index(_), Err(e)) => {
             dprintln!("store: no index ({})", e);
             if st.index.is_empty() {
                 s.set_discover_state(2);
@@ -921,7 +936,7 @@ fn got(app: &App, ui: &StoreApp, st: &mut State, tag: Tag, r: Result<Got, i32>) 
             st.banners = parse_featured(&g.body).unwrap_or_default();
             return true;
         }
-        (Tag::Detail(id), Ok(g)) => {
+        (Tag::Detail(id, _), Ok(g)) => {
             let Some(d) = parse_detail(&g.body, "en") else {
                 return false;
             };
@@ -948,7 +963,7 @@ fn got(app: &App, ui: &StoreApp, st: &mut State, tag: Tag, r: Result<Got, i32>) 
             }
             return true;
         }
-        (Tag::Detail(id), Err(e)) => {
+        (Tag::Detail(id, _), Err(e)) => {
             dprintln!("store: no page for {} ({})", id, e);
             if st.want.as_deref() == Some(id.as_str()) {
                 st.want = None;
@@ -1239,10 +1254,7 @@ fn open_app(ui: &StoreApp, st: &mut State, id: &str) -> bool {
     st.loaded = !in_index;
     st.shots.clear();
     if in_index {
-        st.fetch.post(Job::Get {
-            path: format!("v1/apps/{}{}", a.id, query(st)),
-            tag: Tag::Detail(a.id.clone()),
-        });
+        st.fetch.post(detail_job(st, &a.id));
     }
     st.detail = Detail {
         developer: a.developer.clone(),
@@ -1409,10 +1421,7 @@ fn start(app: &App, ui: &StoreApp, st: &mut State, id: &str) {
         st.want = Some(id.into());
     } else {
         st.want = Some(id.into());
-        st.fetch.post(Job::Get {
-            path: format!("v1/apps/{id}{}", query(st)),
-            tag: Tag::Detail(id.into()),
-        });
+        st.fetch.post(detail_job(st, id));
     }
 }
 
@@ -1707,6 +1716,14 @@ fn drive_text(d: u8) -> &'static str {
         "E: Mass memory"
     } else {
         "C: Phone memory"
+    }
+}
+
+/// `/v1/apps/{id}` in the current channel.
+pub(crate) fn detail_job(st: &State, id: &str) -> Job {
+    Job::Get {
+        path: format!("v1/apps/{id}{}", query(st)),
+        tag: Tag::Detail(id.into(), st.settings.dev),
     }
 }
 
