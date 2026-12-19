@@ -200,9 +200,25 @@ func ciKeyCheck(ctx context.Context, tx pgx.Tx, keyID int64, app string, link *i
 	return err
 }
 
-// ciOpen applies the CI rate limits and drops the app's open submission from an earlier CI upload, which the new
-// build supersedes. A console draft stays and blocks the upload (409).
-func (w *Workflow) ciOpen(ctx context.Context, owner int64, app string) error {
+// refuseCIKey keeps CI keys to /v1/ci/releases: the console and `neo publish` take developer keys only.
+func refuseCIKey(ctx context.Context, tx pgx.Tx, keyID int64) error {
+	var ci bool
+	if err := tx.QueryRow(ctx, `SELECT kind = 'ci' FROM developer_keys WHERE id = $1`, keyID).Scan(&ci); err != nil {
+		return err
+	}
+	if ci {
+		return fmt.Errorf("%w: a CI key signs only uploads to /v1/ci/releases", ErrReviewInvalid)
+	}
+	return nil
+}
+
+// ciOpen applies the CI rate limits and drops the app's open submission from an earlier CI upload on the same channel,
+// which the new build supersedes once its code and version are higher than that submission's and the app's newest
+// release. An open CI submission on the other channel, or a console draft, blocks the upload (409).
+//
+// shortcut: the drop happens before the new draft exists (the open-submission index allows one), so a later failure of
+// this upload (staging, quota) still loses the old submission; move it into CreateDraft's transaction if that bites.
+func (w *Workflow) ciOpen(ctx context.Context, owner int64, app, upChannel string, release catalog.PreparedRelease) error {
 	return pgx.BeginFunc(ctx, w.db.pool, func(tx pgx.Tx) error {
 		var hour, day int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE app_id = $2 AND created_at >= now() - interval '1 hour'), count(*)
@@ -214,22 +230,47 @@ func (w *Workflow) ciOpen(ctx context.Context, owner int64, app string) error {
 			return fmt.Errorf("%w: at most %d CI uploads an hour per app and %d a day per developer", ErrReviewQuota,
 				w.ciLimits[0], w.ciLimits[1])
 		}
-		rows, err := tx.Query(ctx, `UPDATE st2_submissions s SET status = 'discarded', payload = '{}', updated_at = now()
-			WHERE owner_id = $1 AND slug = $2 AND status IN ('draft', 'pending')
-			AND EXISTS (SELECT 1 FROM st2_audit c WHERE c.revision_id = s.id AND c.action = 'ci_upload') RETURNING id`, owner, app)
+		abi := release.ABI
+		if abi == "" {
+			abi = catalog.DefaultABI
+		}
+		var last [3]uint32
+		var lastCode uint64
+		err := tx.QueryRow(ctx, `SELECT major, minor, build, code FROM releases WHERE app_id = $1 AND abi = $2
+			ORDER BY code DESC LIMIT 1`, app, abi).Scan(&last[0], &last[1], &last[2], &lastCode)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		var open int64
+		var channel string
+		var openCode uint64
+		var openVersion [3]uint32
+		err = tx.QueryRow(ctx, `SELECT s.id, s.payload->'Release'->>'Channel', (s.payload->'Release'->>'Code')::bigint,
+			(s.payload->'Release'->'Version'->>0)::bigint, (s.payload->'Release'->'Version'->>1)::bigint,
+			(s.payload->'Release'->'Version'->>2)::bigint
+			FROM st2_submissions s WHERE s.owner_id = $1 AND s.slug = $2 AND s.status IN ('draft', 'pending')
+			AND EXISTS (SELECT 1 FROM st2_audit c WHERE c.revision_id = s.id AND c.action = 'ci_upload') FOR UPDATE`,
+			owner, app).Scan(&open, &channel, &openCode, &openVersion[0], &openVersion[1], &openVersion[2])
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // a console draft, if any, blocks at CreateDraft
+		}
 		if err != nil {
 			return err
 		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-		if err != nil {
+		if channel != upChannel {
+			return fmt.Errorf("%w: a %s build of %s from CI waits in submission %d; it must be decided first",
+				ErrReviewConflict, channel, app, open)
+		}
+		if release.Code <= max(lastCode, openCode) || slices.Compare(release.Version[:], last[:]) <= 0 ||
+			slices.Compare(release.Version[:], openVersion[:]) <= 0 {
+			return fmt.Errorf("%w: the code and version must be higher than submission %d's (%d) and the last release's (%d)",
+				ErrReviewConflict, open, openCode, lastCode)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE st2_submissions SET status = 'discarded', payload = '{}', updated_at = now()
+			WHERE id = $1`, open); err != nil {
 			return err
 		}
-		for _, id := range ids {
-			if err := workflowAudit(ctx, tx, &id, owner, app, "discard", "superseded by a CI upload"); err != nil {
-				return err
-			}
-		}
-		return nil
+		return workflowAudit(ctx, tx, &open, owner, app, "discard", "superseded by a CI upload")
 	})
 }
 
@@ -291,7 +332,7 @@ func (d *DB) RepoLinks(ctx context.Context, githubID int64) ([]RepoLink, error) 
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[RepoLink])
 }
 
-// RemoveRepoLink ends a link: its OIDC uploads and its CI keys stop working; published releases stay.
+// RemoveRepoLink ends a link and revokes its CI key; published releases stay.
 func (d *DB) RemoveRepoLink(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		var owner int64
@@ -301,6 +342,9 @@ func (d *DB) RemoveRepoLink(ctx context.Context, id int64) error {
 			return ErrReviewNotFound
 		}
 		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE developer_keys SET revoked_at = now() WHERE link_id = $1 AND revoked_at IS NULL`, id); err != nil {
 			return err
 		}
 		return workflowAudit(ctx, tx, nil, owner, "", "ci_link_remove", strconv.FormatInt(id, 10))

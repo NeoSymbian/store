@@ -145,14 +145,14 @@ func (w *Workflow) UploadPackage(ctx context.Context, githubID, id int64, filena
 // checkSigner refuses an .npk whose signing key or UIDs do not belong to the uploader.
 func (w *Workflow) checkSigner(ctx context.Context, githubID int64, release catalog.PreparedRelease) error {
 	return pgx.BeginFunc(ctx, w.db.pool, func(tx pgx.Tx) error {
-		_, owner, err := npkSigner(ctx, tx, release)
+		keyID, owner, err := npkSigner(ctx, tx, release)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrReviewInvalid, err)
 		}
 		if owner != githubID {
 			return fmt.Errorf("%w: the package is signed by another developer's key", ErrReviewInvalid)
 		}
-		return nil
+		return refuseCIKey(ctx, tx, keyID)
 	})
 }
 

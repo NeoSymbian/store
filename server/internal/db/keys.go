@@ -67,10 +67,15 @@ func (d *DB) addKey(ctx context.Context, githubID int64, pub []byte, label strin
 		if err := workflowLock(ctx, tx, uidLock); err != nil {
 			return err
 		}
+		// CI keys don't count: a link has at most one (NS19)
 		var active int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM developer_keys WHERE github_id = $1 AND revoked_at IS NULL`,
-			githubID).Scan(&active); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM developer_keys WHERE revoked_at IS NULL
+			AND CASE WHEN $2::bigint IS NULL THEN github_id = $1 AND kind = 'dev' ELSE link_id = $2 END`,
+			githubID, link).Scan(&active); err != nil {
 			return err
+		}
+		if link != nil && active > 0 {
+			return fmt.Errorf("%w: the link has an active CI key; revoke it first", ErrReviewConflict)
 		}
 		if active >= maxActiveKeys {
 			return fmt.Errorf("%w: revoke a key before adding more than %d", ErrReviewQuota, maxActiveKeys)

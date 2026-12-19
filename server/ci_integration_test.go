@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +49,7 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 	mux := http.NewServeMux()
 	mux.Handle("/", api.New(repo, blobs, key, api.Options{}))
 	mux.Handle("POST /v1/ci/releases", site.CIUpload(verifier, audience, time.Now))
+	mux.Handle("POST /v1/dev/releases", site.MachineUpload(time.Now))
 	site.RegisterPublic(mux)
 	server := httptest.NewUnstartedServer(mux)
 	login, err := auth.New(auth.Config{Origin: "https://" + server.Listener.Addr().String(),
@@ -222,19 +225,52 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 	}
 	upload(build(notesUID, "cinotes", 50, 101, notesKey, 0), "dev", oidc(nil), nil, 409) // the code isn't higher
 
-	// A system capability waits for review even on Dev; the next CI upload supersedes it; Stable always waits.
-	first := upload(next(notesUID, "cinotes", notesKey, sysCap), "dev", oidc(nil), nil, 201)
+	// A system capability waits for review even on Dev. The next Dev build supersedes it, a re-run of an older job
+	// doesn't; an open build of one channel blocks the other until it is decided; Stable always waits.
+	firstPkg := next(notesUID, "cinotes", notesKey, sysCap)
+	first := upload(firstPkg, "dev", oidc(nil), nil, 201)
 	if first.State != "review" {
 		t.Fatalf("Dev with a system capability %+v", first)
 	}
+	second := upload(next(notesUID, "cinotes", notesKey, sysCap), "dev", oidc(nil), nil, 201)
+	if second.State != "review" || submissionStatus(first.Release) != "discarded" {
+		t.Fatalf("second Dev upload %+v; the first is %s", second, submissionStatus(first.Release))
+	}
+	upload(firstPkg, "dev", oidc(nil), nil, 409)                                  // an older job, re-run
+	upload(next(notesUID, "cinotes", notesKey, 0), "stable", oidc(tag), nil, 409) // the Dev build waits
+	if submissionStatus(second.Release) != "pending" {
+		t.Fatalf("the waiting Dev build is %s", submissionStatus(second.Release))
+	}
+	check(t, workflow.Decide(ctx, owner, "ci-owner", second.Release, "reject", "Not this one", nil))
 	stable := upload(next(notesUID, "cinotes", notesKey, 0), "stable", oidc(tag), nil, 201)
-	if stable.State != "review" || submissionStatus(first.Release) != "discarded" || submissionStatus(stable.Release) != "pending" {
-		t.Fatalf("Stable upload %+v; the first is %s", stable, submissionStatus(first.Release))
+	if stable.State != "review" {
+		t.Fatalf("Stable upload %+v", stable)
+	}
+	upload(next(notesUID, "cinotes", notesKey, 0), "dev", oidc(nil), nil, 409) // the Stable build waits
+	if submissionStatus(stable.Release) != "pending" {
+		t.Fatalf("the waiting Stable build is %s", submissionStatus(stable.Release))
 	}
 	upload(next(notesUID, "cinotes", notesKey, 0), "stable", oidc(func(c map[string]any) {
 		tag(c)
 		c["event_name"] = "workflow_dispatch"
 	}), nil, 403)
+	check(t, workflow.Decide(ctx, owner, "ci-owner", stable.Release, "reject", "Not yet", nil))
+
+	// CI keys sign only CI uploads: not `neo publish` uploads, not console releases; a link has one.
+	if err := repo.AddCIKey(ctx, notesLink, ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x64}, 32)).Public().(ed25519.PublicKey), "second"); err == nil {
+		t.Fatal("a second CI key for one link")
+	}
+	machine := next(notesUID, "cinotes", notesKey, 0)
+	ts := time.Now().Unix()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/dev/releases?channel=dev", bytes.NewReader(machine))
+	check(t, err)
+	req.Header.Set(web.UploadHeader, strconv.FormatInt(ts, 10)+"."+hex.EncodeToString(ed25519.Sign(notesKey, db.UploadMessage(sha256.Sum256(machine), "dev", ts))))
+	resp, err := client.Do(req)
+	check(t, err)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a CI key on /v1/dev/releases = %d, want 400", resp.StatusCode)
+	}
 	// A console draft still blocks.
 	draft, err := workflow.CreateDraft(ctx, developer, "ci-developer", "ci-extra")
 	check(t, err)
@@ -242,6 +278,8 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 		c["repository"], c["repository_id"], c["job_workflow_ref"] = "octo/extra", "1002", "octo/extra/"+workflowFile+"@refs/heads/main"
 	}
 	upload(next(extraUID, "ciextra", extraKey, 0), "dev", oidc(extraClaims), nil, 409)
+	postPackage(t, devClient, server.URL, fmt.Sprintf("/console/submissions/%d/release", draft), devCSRF, "extra.npk",
+		next(extraUID, "ciextra", extraKey, 0), 400)
 	check(t, workflow.Discard(ctx, developer, draft))
 	if got := upload(next(extraUID, "ciextra", extraKey, 0), "dev", oidc(extraClaims), nil, 201); got.State != "approved" {
 		t.Fatalf("extra upload %+v", got)
@@ -282,7 +320,7 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 	var perApp, perDeveloper int
 	check(t, sql.QueryRow(ctx, `SELECT count(*) FILTER (WHERE app_id = 'ci-notes'), count(*) FROM st2_audit
 		WHERE actor_id = $1 AND action = 'ci_upload'`, developer).Scan(&perApp, &perDeveloper))
-	if perApp != 4 || perDeveloper != 5 {
+	if perApp != 5 || perDeveloper != 6 {
 		t.Fatalf("ci_upload rows: %d for the app, %d for the developer", perApp, perDeveloper)
 	}
 	workflow.SetCILimits(perApp, 200)
@@ -294,7 +332,12 @@ func checkCIPublishing(t *testing.T, ctx context.Context, repo *db.DB, blobs *bl
 		t.Fatalf("upload under the limits %+v", got)
 	}
 
-	// Removing the link stops its OIDC uploads.
+	// Removing the link stops its OIDC uploads and revokes its CI key.
 	check(t, repo.RemoveRepoLink(ctx, notesLink))
-	upload(next(notesUID, "cinotes", notesKey, 0), "dev", oidc(nil), nil, 403)
+	upload(next(notesUID, "cinotes", devKey, 0), "dev", oidc(nil), nil, 403)
+	var revoked bool
+	check(t, sql.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM developer_keys WHERE link_id = $1`, notesLink).Scan(&revoked))
+	if !revoked {
+		t.Fatal("the removed link's CI key is still active")
+	}
 }

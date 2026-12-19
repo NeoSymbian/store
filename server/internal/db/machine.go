@@ -156,14 +156,17 @@ func (w *Workflow) publishBuild(ctx context.Context, release catalog.PreparedRel
 			WHERE a.app_key = $1 AND o.github_id = $2`, release.Key, owner).Scan(&result.App, &licence, &category)
 		if errors.Is(err, pgx.ErrNoRows) && up.authorize == nil && owner == system && release.UID >= npk.SystemFirstUID && release.UID <= npk.SystemLastUID {
 			listed = false // a system app's first release makes its listing (ST16)
-			return nil
+			return refuseCIKey(ctx, tx, keyID)
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: no listing of yours has the app key %q; publish its first release from the console",
 				ErrReviewNotFound, release.Key)
 		}
-		if err != nil || up.authorize == nil {
+		if err != nil {
 			return err
+		}
+		if up.authorize == nil {
+			return refuseCIKey(ctx, tx, keyID)
 		}
 		return up.authorize(ctx, tx, result.App, owner, keyID)
 	})
@@ -179,7 +182,7 @@ func (w *Workflow) publishBuild(ctx context.Context, release catalog.PreparedRel
 	}
 
 	if up.authorize != nil {
-		if err := w.ciOpen(ctx, owner, result.App); err != nil {
+		if err := w.ciOpen(ctx, owner, result.App, up.channel, release); err != nil {
 			return result, err
 		}
 	} else if listed && owner == system && category == SystemCategory {

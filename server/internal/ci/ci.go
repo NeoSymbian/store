@@ -52,9 +52,9 @@ type Verifier struct {
 	Issuer, JWKS, Audience string
 	Client                 *http.Client
 
-	mu      sync.Mutex
-	keys    map[string]*rsa.PublicKey
-	fetched time.Time
+	mu             sync.Mutex
+	keys           map[string]*rsa.PublicKey
+	fetched, tried time.Time
 }
 
 // GitHub verifies tokens from GitHub Actions minted for audience (the store's origin).
@@ -121,21 +121,33 @@ func decodePart(part string, v any) error {
 }
 
 // key returns the JWKS key kid. The set is cached for an hour and fetched again (at most once a minute) for an
-// unknown kid, so GitHub's key rotation is picked up.
+// unknown kid, so GitHub's key rotation is picked up. The fetch runs without the lock, and a failed one keeps the
+// cached keys.
 func (v *Verifier) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	if key, ok := v.keys[kid]; ok && time.Since(v.fetched) < time.Hour {
-		return key, nil
+	key, known := v.keys[kid]
+	due := time.Since(v.tried) >= time.Minute && (!known || time.Since(v.fetched) >= time.Hour)
+	if due {
+		v.tried = time.Now()
 	}
-	if time.Since(v.fetched) >= time.Minute {
-		keys, err := v.fetch(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("the OIDC key set is unavailable: %w", err)
+	v.mu.Unlock()
+	if !due {
+		if known {
+			return key, nil
 		}
-		v.keys, v.fetched = keys, time.Now()
+		return nil, errors.New("the token's key is not in the issuer's key set")
 	}
-	if key, ok := v.keys[kid]; ok {
+	keys, err := v.fetch(ctx)
+	if err != nil {
+		if known {
+			return key, nil
+		}
+		return nil, fmt.Errorf("the OIDC key set is unavailable: %w", err)
+	}
+	v.mu.Lock()
+	v.keys, v.fetched = keys, time.Now()
+	v.mu.Unlock()
+	if key, ok := keys[kid]; ok {
 		return key, nil
 	}
 	return nil, errors.New("the token's key is not in the issuer's key set")
