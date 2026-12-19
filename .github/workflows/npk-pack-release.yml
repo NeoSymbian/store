@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# npk-pack release builds for NeoSymbian/publish-action (docs apps/store-ci-publishing.md, ST18): a tag npk-pack-v*
+# makes a GitHub release with static Linux binaries (musl, x86_64 and aarch64) and their .sha256 files. The action pins
+# those sha256 values (its tools/pin.sh). Pull requests that touch npk-pack build the binaries without releasing them.
+name: npk-pack release
+
+on:
+  push:
+    tags: ['npk-pack-v*']
+  pull_request:
+    paths: ['crates/npk/**', '.github/workflows/npk-pack-release.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    env:
+      BIN: npk-pack-${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup target add ${{ matrix.target }}
+      # pure Rust: the musl target links statically with Rust's own crt, no musl-gcc needed
+      - run: cargo build --release --locked -p npk --features pack --bin npk-pack --target ${{ matrix.target }}
+      - name: Check, name and hash the binary
+        run: |
+          cp target/${{ matrix.target }}/release/npk-pack "$BIN"
+          file "$BIN" | grep -Eq 'static(ally|-pie) linked' || { file "$BIN"; exit 1; }
+          ./"$BIN" 2>&1 | grep -q 'required' # it runs (and refuses: no --seed/--out)
+          sha256sum "$BIN" > "$BIN.sha256"
+          cat "$BIN.sha256"
+      - if: startsWith(github.ref, 'refs/tags/npk-pack-v')
+        name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the two matrix jobs race to create the release; the loser finds it made
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
+              --notes "npk-pack for NeoSymbian/publish-action: static Linux binaries, each with its sha256." ||
+            gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "$BIN" "$BIN.sha256"

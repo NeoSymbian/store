@@ -22,3 +22,8 @@ zip = { version = "9.9", default-features = false, features = ["deflate"], optio
 [[bin]]
 name = "npk-pack"
 required-features = ["pack"]
+
+# The command line as publish-action drives it (needs the npk-pack binary)
+[[test]]
+name = "cli"
+required-features = ["pack"]

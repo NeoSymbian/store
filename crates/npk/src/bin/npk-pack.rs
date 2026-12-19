@@ -6,7 +6,9 @@
 //!          [--requires 0xE0005002:2612161530]... [--app NEOPHONE.EXE] [--resident]
 //!          --exe NEOPHONE.EXE=out/NEOPHONE.EXE [--exe ...] --seed KEYFILE --out DIR
 //!
-//! KEYFILE holds the developer key's 32-byte seed as 64 hex digits. Writes DIR/<key>-<code>.npk and
+//! KEYFILE holds the developer key's 32-byte seed as 64 hex digits; `--seed /dev/stdin` takes it from a pipe, so CI
+//! (NeoSymbian/publish-action) never writes it to disk or argv. A flag given twice keeps its last value: CI stamps
+//! `--version` and `--code` after a build's `<key>.args`. Writes DIR/<key>-<code>.npk and
 //! DIR/<key>.rom.toml (the stub that goes to `Z:\private\e0009002\rom\<uid>.toml`).
 //!
 //! npk-pack sign-upload FILE.npk --channel dev --seed KEYFILE [--time UNIX]
