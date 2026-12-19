@@ -138,7 +138,11 @@ export global Store {
     in property <string> whats-new-title;
     in property <string> whats-new;
     // the app page's button: 0 Install, 1 Downloading, 2 Installing, 3 Uninstall + Open, 4 Retry, 5 Update + Open
+    // (Uninstall: see `remove`)
     in property <int> action;
+    // what the app page's secondary button (3, 5) and menu remove: 0 Uninstall, 1 Remove updates (a built-in app's
+    // update on C:), 2 nothing (a built-in app's ROM copy)
+    in property <int> remove;
     in property <float> progress;
     in property <bool> can-open: true;
     // the install sheets and the sideload page
@@ -163,6 +167,8 @@ export global Store {
     in-out property <bool> auto-update: true;
     in-out property <bool> mobile-data;
     in-out property <bool> show-classic: true;
+    // Development updates (NS18): the Dev channel's builds of the built-in apps
+    in-out property <bool> dev-updates;
     in property <string> drive-text: "C: Phone memory";
     in property <string> server: "store.neosymbian.org";
     // ratings (ST8): the device key's "9C41…E07B" ("" = none yet), the app page's top reviews and the Reviews page
@@ -864,8 +870,8 @@ component ActionRow inherits HorizontalLayout {
             }
         }
     }
-    if Store.action == 3 || Store.action == 5: Button {
-        text: @tr("Uninstall");
+    if (Store.action == 3 || Store.action == 5) && Store.remove != 2: Button {
+        text: Store.remove == 1 ? @tr("Remove updates") : @tr("Uninstall");
         primary: false;
         clicked => {
             Store.uninstall();
@@ -1507,7 +1513,7 @@ component LibraryPage inherits NeoList {
             }
         }
         Para {
-            text: @tr("ROM apps (Phone, Files, …) aren’t listed: they update with the system.");
+            text: @tr("Built-in apps (Phone, Files, …) update here too. Remove updates brings back the version that came with the phone.");
             color: Theme.text-dim;
             font-size: 13 * Theme.dp;
         }
@@ -1554,6 +1560,15 @@ component SettingsPage inherits NeoList {
             subtitle: @tr("They run in Classic apps");
             has-switch: true;
             switch-on <=> Store.show-classic;
+            switch-toggled => {
+                Store.settings-changed();
+            }
+        }
+        ListRow {
+            title: @tr("Development updates");
+            subtitle: @tr("Dev builds of built-in apps; may be less stable");
+            has-switch: true;
+            switch-on <=> Store.dev-updates;
             switch-toggled => {
                 Store.settings-changed();
             }
@@ -2160,7 +2175,7 @@ export component StoreApp inherits Window {
             alt: Store.page == Pages.sideload;
             search: false;
             actions: Store.page == Pages.category ? [{ icon: Glyphs.filter, label: @tr("Filter") }] : Store.page == Pages.library ? [{ icon: Glyphs.sort, label: @tr("Sort") }] : Store.page == Pages.app ? [{ icon: Glyphs.share, label: @tr("Share") }] : [];
-            menu: Store.page == Pages.app && (Store.action == 3 || Store.action == 5) ? [@tr("About this app"), @tr("Uninstall")] : Store.page == Pages.app ? [@tr("About this app")] : Store.page == Pages.sideload ? [@tr("About this app")] : [];
+            menu: Store.page == Pages.app && (Store.action == 3 || Store.action == 5) && Store.remove != 2 ? [@tr("About this app"), Store.remove == 1 ? @tr("Remove updates") : @tr("Uninstall")] : Store.page == Pages.app ? [@tr("About this app")] : Store.page == Pages.sideload ? [@tr("About this app")] : [];
             menu-destructive: Store.page == Pages.app ? 1 : -1;
             back => {
                 Store.back();

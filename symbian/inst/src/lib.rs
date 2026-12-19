@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NEOINST.EXE (0xE0009002, docs apps/store.md ST6): the resident installer server, the only writer of `\sys\bin`,
-//! `\resource` and the package records. Serves inst-ipc 1.0 (`inst_ipc`): VERIFY and LIST to anyone, INSTALL,
+//! `\resource` and the package records. Serves inst-ipc 1.1 (`inst_ipc`): VERIFY and LIST to anyone, INSTALL,
 //! UNINSTALL and REMOVE_UPDATE only to the trusted apps (NEOSTORE, Files, Settings, INSTCLI), which ask the user first.
 //! Installs SIS files, and `.npk` system updates of the apps the ROM has (NS18, ST13): those close the app through
 //! the shell first (neoui 1.25 `ACTION_UPDATE_HOLD`).
@@ -22,7 +22,7 @@ use e32::rt::{self, Either};
 use e32::server::{self, Message, Server, Service};
 use e32::{dprintln, fs};
 use efs::Efs;
-use inst_core::{Approval, Error, NpkSource, Problem, Recovery, Source, SystemUpdate};
+use inst_core::{Approval, Error, NpkSource, Recovery, Source, SystemUpdate};
 use inst_ipc::{flag, op, phase};
 use neoui_proto::ipc::AppEvent;
 use sissrc::SisSource;
@@ -128,11 +128,7 @@ impl Inst {
         if let (Pkg::Npk(n), Some((_, shell))) = (&*pkg, &self.ui)
             && let Some(want) = &n.npk.manifest.protocol
         {
-            let mut v = want.split('.').map(str::parse::<u8>);
-            match (v.next(), v.next()) {
-                (Some(Ok(major)), Some(Ok(minor))) if (major, minor) <= *shell => {}
-                _ => p.problems.push(Problem::Protocol(want.clone())),
-            }
+            p.problems.extend(inst_core::check_protocol(want, *shell));
         }
         Ok(p)
     }
@@ -268,6 +264,13 @@ impl Inst {
     }
 
     fn uninstall(&mut self, uid: u32) -> Result<(), Error> {
+        if inst_core::rom_stub(&mut self.fs, uid)?.is_some() {
+            dprintln!(
+                "neoinst: {:08x} is a built-in app: use Remove updates, not Uninstall",
+                uid
+            );
+            return Err(Error::Refused);
+        }
         let sids = inst_core::read_record(&mut self.fs, uid)?.sids;
         self.hold(&sids)?;
         let r = inst_core::uninstall(&mut self.fs, uid, &mut |_, _| {});
@@ -293,20 +296,7 @@ impl Inst {
     }
 
     fn list(&mut self) -> Result<String, Error> {
-        let mut out = String::new();
-        let records = inst_core::list(&mut self.fs)?;
-        for r in &records {
-            out += &r.list_line();
-            out.push('\n');
-        }
-        // system apps without an update on C: (NS18)
-        for stub in inst_core::rom_stubs(&mut self.fs)? {
-            if !records.iter().any(|r| r.uid == stub.uid) {
-                out += &stub.list_line();
-                out.push('\n');
-            }
-        }
-        Ok(out)
+        inst_core::list_text(&mut self.fs)
     }
 
     /// Runs a job to its end (jobs are synchronous; WATCH then reports the result).

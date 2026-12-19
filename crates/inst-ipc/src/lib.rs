@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! inst-ipc 1.0: how NEOSTORE, Files, Settings and INSTCLI talk to NEOINST.EXE (0xE0009002), the only writer of
+//! inst-ipc 1.1: how NEOSTORE, Files, Settings and INSTCLI talk to NEOINST.EXE (0xE0009002), the only writer of
 //! `\sys\bin` (docs apps/store.md, "inst-ipc 1.0"). Text replies are `key=value` lines, UTF-8.
 #![no_std]
 
 /// The server's name (`RSessionBase::CreateSession`).
 pub const NAME: &str = "NeoInst";
 /// Major, minor, build: a client with another major is refused.
-pub const VERSION: (u8, u8, u16) = (1, 0, 0);
+pub const VERSION: (u8, u8, u16) = (1, 1, 0);
 /// NEOINST's SID: neoui accepts `REGISTER`/`UNREGISTER` only from it (ST4).
 pub const SID: u32 = 0xE000_9002;
 
@@ -28,8 +28,10 @@ pub mod op {
     /// 0: package UID (int). Completes with a job id.
     pub const UNINSTALL: i32 = 4;
     /// 0: reply buffer (desc8): one line per installed package, `uid=… name=… version=… drive=… size=… source=…`
-    /// separated by `\n`. A system app (NS18) with no update on C: is listed from its ROM stub, `drive=Z size=0
-    /// source=rom`. Completes with the length or `KErrOverflow` like VERIFY.
+    /// separated by `\n`, then (1.1) ` code=<YYMMDDHHMM>` for an `.npk` build and ` system=1` for a system app (NS18).
+    /// A system app with no update on C: is listed from its ROM stub, `drive=Z size=0 source=rom code=… system=1`.
+    /// Readers ignore `key=value` fields they don't know after `source`. Completes with the length or `KErrOverflow`
+    /// like VERIFY.
     pub const LIST: i32 = 5;
     /// 0: job id. Stops a job that hasn't started copying; a copying job finishes or rolls back.
     pub const CANCEL: i32 = 6;

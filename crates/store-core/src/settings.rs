@@ -18,6 +18,8 @@ pub struct Settings {
     /// Where new apps go: b'C' or b'E'.
     pub drive: u8,
     pub show_classic: bool,
+    /// Development updates (NS18): the Dev channel's builds of the built-in apps.
+    pub dev: bool,
     pub recent: Vec<String>,
 }
 
@@ -28,6 +30,7 @@ impl Default for Settings {
             mobile_data: false,
             drive: b'C',
             show_classic: true,
+            dev: false,
             recent: Vec::new(),
         }
     }
@@ -44,6 +47,7 @@ impl Settings {
                 "mobile_data" => s.mobile_data = on,
                 "drive" if v == "C" || v == "E" => s.drive = v.as_bytes()[0],
                 "show_classic" => s.show_classic = on,
+                "dev" => s.dev = on,
                 "recent" if !v.is_empty() => s.recent.push(v.into()),
                 _ => {}
             }
@@ -55,11 +59,12 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let b = |on: bool| if on { '1' } else { '0' };
         let mut out = alloc::format!(
-            "auto_update={}\nmobile_data={}\ndrive={}\nshow_classic={}\n",
+            "auto_update={}\nmobile_data={}\ndrive={}\nshow_classic={}\ndev={}\n",
             b(self.auto_update),
             b(self.mobile_data),
             self.drive as char,
-            b(self.show_classic)
+            b(self.show_classic),
+            b(self.dev)
         );
         for r in &self.recent {
             out.push_str("recent=");
@@ -81,6 +86,7 @@ mod tests {
             mobile_data: true,
             drive: b'E',
             show_classic: false,
+            dev: true,
             recent: alloc::vec!["frozen".into(), "file\nmanager".into()],
         };
         let back = Settings::parse(&s.to_text());
@@ -90,9 +96,10 @@ mod tests {
                 back.auto_update,
                 back.mobile_data,
                 back.drive,
-                back.show_classic
+                back.show_classic,
+                back.dev
             ),
-            (false, true, b'E', false)
+            (false, true, b'E', false, true)
         );
         assert_eq!(Settings::parse("drive=Z\nnoise\n"), Settings::default());
     }

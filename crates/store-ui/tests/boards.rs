@@ -199,6 +199,33 @@ fn catalogue() -> Vec<Fx> {
             0x22a05a,
             GLOBE,
         ),
+        // built-in apps (NS18): NeoStore updates them
+        fx(
+            "files",
+            "Files",
+            "NeoSymbian",
+            2_100_000,
+            4.6,
+            210,
+            false,
+            false,
+            "system",
+            0x5b6270,
+            FOLDER,
+        ),
+        fx(
+            "clock",
+            "Clock",
+            "NeoSymbian",
+            900_000,
+            4.5,
+            150,
+            false,
+            false,
+            "system",
+            0x7c4ddb,
+            APPS,
+        ),
     ]
 }
 
@@ -320,6 +347,7 @@ fn tasks_installed() -> Installed {
         drive: b'C',
         size: 1_600_000,
         store: true,
+        ..Installed::default()
     }
 }
 
@@ -360,6 +388,7 @@ fn boards() {
         drive: b'C',
         size: 2_300_000,
         store: true,
+        ..Installed::default()
     };
     let mut wx = find(&c, "weather").s.clone();
     wx.version = "1.0.0".into();
@@ -499,6 +528,33 @@ fn boards() {
     // the error (the dialog is the shell's QUERY): Retry
     s.set_action(4);
     shot_.shoot("store-install-error");
+    // a built-in app with an update on C: (ST15): Remove updates, never Uninstall
+    let files = Detail {
+        app: Summary {
+            version: "0.3.9".into(),
+            ..find(&c, "files").s.clone()
+        },
+        developer: "NeoSymbian".into(),
+        description: "Browse the phone's memory and the card, open pictures, music, videos and PDFs, and unpack archives.".into(),
+        licence: "GPL-3.0-only".into(),
+        histogram: [5, 5, 10, 40, 150],
+        ..Detail::default()
+    };
+    let files_update = Installed {
+        uid: 0xE000_6001,
+        name: "Files".into(),
+        version: "0.3.9".into(),
+        drive: b'C',
+        size: 2_100_000,
+        store: true,
+        code: Some(2612180900),
+        system: true,
+    };
+    set_app(ui, &c, &files, "Built-in apps", Some(&files_update));
+    s.set_action(3);
+    s.set_remove(1);
+    shot_.shoot("store-app-system");
+    s.set_remove(0);
     // a classic app
     let fb = frozen_detail(&c);
     set_app(ui, &c, &fb, "Games", None);
@@ -601,6 +657,22 @@ fn boards() {
             drive,
             size,
             store,
+            ..Installed::default()
+        };
+        AppItem {
+            tint: rgb(f.tint),
+            glyph: f.glyph,
+            ..view::library_item(&p, Some(&f.s), None)
+        }
+    };
+    let sys = |f: &Fx, version: &str, size: u64, drive: u8| {
+        let p = Installed {
+            version: version.into(),
+            drive,
+            size,
+            store: drive != b'Z',
+            system: true,
+            ..Installed::default()
         };
         AppItem {
             tint: rgb(f.tint),
@@ -614,6 +686,9 @@ fn boards() {
         lib(find(&c, "xplore"), "1.58", 900_000, b'E', true),
         lib(find(&c, "weather"), "0.9.2", 2_300_000, b'C', true),
         lib(find(&c, "2048"), "1.2.0-beta", 800_000, b'C', false),
+        // built-in apps (ST15): the ROM copy, and one with an update on C:
+        sys(find(&c, "clock"), "0.2.412", 0, b'Z'),
+        sys(find(&c, "files"), "0.3.9", 2_100_000, b'C'),
     ]));
     shot_.shoot("store-library");
     shot_.shoot("store-uninstall");
@@ -621,8 +696,33 @@ fn boards() {
     // Updates, then none
     s.set_page(0);
     s.set_tab(3);
-    s.set_updates_title("3 updates".into());
-    s.set_updates_note("7.2 MB · on Wi-Fi only".into());
+    s.set_updates_title("4 updates".into());
+    s.set_updates_note("9.3 MB · on Wi-Fi only".into());
+    let mut list: Vec<AppItem> = slint::Model::iter(&s.get_updates()).collect();
+    let files_rom = Installed {
+        uid: 0xE000_6001,
+        name: "files".into(),
+        version: "0.3.7".into(),
+        drive: b'Z',
+        size: 0,
+        store: false,
+        code: Some(2612161530),
+        system: true,
+    };
+    let f = find(&c, "files");
+    list.push(AppItem {
+        tint: rgb(f.tint),
+        glyph: f.glyph,
+        ..view::update_item(
+            &files_rom,
+            &Summary {
+                version: "0.3.9".into(),
+                ..f.s.clone()
+            },
+            None,
+        )
+    });
+    s.set_updates(model(list));
     let cur = |f: &Fx, version: &str| {
         let p = Installed {
             uid: 9,
@@ -631,6 +731,7 @@ fn boards() {
             drive: b'C',
             size: 0,
             store: true,
+            ..Installed::default()
         };
         AppItem {
             tint: rgb(f.tint),
@@ -638,9 +739,22 @@ fn boards() {
             ..view::current_item(&p, Some(&f.s), None)
         }
     };
+    let clock = find(&c, "clock");
+    let clock_rom = Installed {
+        name: "clock".into(),
+        version: "0.2.412".into(),
+        drive: b'Z',
+        system: true,
+        ..Installed::default()
+    };
     s.set_current(model(vec![
         cur(find(&c, "tasks"), "1.3.0"),
         cur(find(&c, "frozen-bubble"), "1.2.0"),
+        AppItem {
+            tint: rgb(clock.tint),
+            glyph: clock.glyph,
+            ..view::current_item(&clock_rom, Some(&clock.s), None)
+        },
     ]));
     shot_.shoot("store-updates");
     s.set_updates(model(vec![]));

@@ -115,10 +115,14 @@ pub fn apply(
     Ok(rec)
 }
 
-/// Uninstalls a package. Run its [`Record::runs`] first ([`read_record`]); FileNull files are deleted too.
+/// Uninstalls a package. Run its [`Record::runs`] first ([`read_record`]); FileNull files are deleted too. A system
+/// app's update (the ROM has its uid) is refused: [`remove_update`] keeps its data (NS18).
 pub fn uninstall(fs: &mut dyn Fs, uid: u32, progress: &mut dyn FnMut(u8, u8)) -> Result<Record> {
     if fs.exists(JOURNAL) {
         return Err(Error::Busy);
+    }
+    if crate::rom::rom_stub(fs, uid)?.is_some() {
+        return Err(Error::Refused);
     }
     let rec = read_record(fs, uid)?;
     if rec.non_removable {

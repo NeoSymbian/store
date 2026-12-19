@@ -115,17 +115,24 @@ impl Record {
         }
     }
 
-    /// inst-ipc LIST's line for this package.
-    pub fn list_line(&self) -> String {
+    /// inst-ipc LIST's line for this package; `system`: the ROM has it, this is a system app's update (NS18).
+    pub fn list_line(&self, system: bool) -> String {
         let (ma, mi, b) = self.version;
-        format!(
+        let mut line = format!(
             "uid={:08x} name={} version={ma}.{mi}.{b} drive={} size={} source={}",
             self.uid,
             self.name.replace(['\n', '\r'], " "),
             self.drive as char,
             self.size,
             if self.store { "store" } else { "sideload" }
-        )
+        );
+        if self.code != 0 {
+            let _ = write!(line, " code={}", self.code);
+        }
+        if system {
+            line += " system=1";
+        }
+        line
     }
 }
 
@@ -182,7 +189,26 @@ pub fn read_record(fs: &mut dyn Fs, uid: u32) -> Result<Record> {
     Record::parse(core::str::from_utf8(&data).map_err(|_| Error::Corrupt)?)
 }
 
-/// Every installed package (LIST: join their [`Record::list_line`]s with `\n`).
+/// LIST's reply: a line per installed package, then one per system app with no update on C: (its ROM stub, NS18).
+pub fn list_text(fs: &mut dyn Fs) -> Result<String> {
+    let records = list(fs)?;
+    let stubs = crate::rom::rom_stubs(fs)?;
+    let mut out = String::new();
+    for r in &records {
+        out += &r.list_line(stubs.iter().any(|s| s.uid == r.uid));
+        out.push('\n');
+    }
+    for s in stubs
+        .iter()
+        .filter(|s| !records.iter().any(|r| r.uid == s.uid))
+    {
+        out += &s.list_line();
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Every installed package.
 pub fn list(fs: &mut dyn Fs) -> Result<Vec<Record>> {
     let names = match fs.list_dir(PACKAGES) {
         Err(Error::Fs(-12)) => return Ok(Vec::new()), // KErrPathNotFound: nothing installed yet
@@ -273,9 +299,19 @@ pub(crate) mod tests {
             list(&mut fs)
                 .unwrap()
                 .iter()
-                .map(Record::list_line)
+                .map(|r| r.list_line(false))
                 .collect::<Vec<_>>(),
-            ["uid=e1000001 name=X-plore Pro version=1.58.7 drive=E size=1234 source=store"]
+            [
+                "uid=e1000001 name=X-plore Pro version=1.58.7 drive=E size=1234 source=store code=2612161530"
+            ]
+        );
+        let sis = Record {
+            code: 0,
+            ..r.clone()
+        };
+        assert_eq!(
+            sis.list_line(true),
+            "uid=e1000001 name=X-plore Pro version=1.58.7 drive=E size=1234 source=store system=1"
         );
         assert_eq!(read_record(&mut fs, 5), Err(Error::NotFound));
         assert_eq!(Record::parse("uid=zz\n"), Err(Error::Corrupt));

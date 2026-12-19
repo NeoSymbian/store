@@ -262,10 +262,7 @@ pub fn posted(app: &App, ui: &StoreApp, st: &mut State, r: Result<(), i32>) {
     s.set_rate_open(false);
     crate::note(app, "Rating posted", "");
     // the new histogram and reviews
-    st.fetch.post(Job::Get {
-        path: format!("v1/apps/{id}"),
-        tag: Tag::Detail(id),
-    });
+    st.fetch.post(crate::detail_job(st, &id));
     if s.get_page() == page::REVIEWS {
         fetch(ui, st, false);
     }

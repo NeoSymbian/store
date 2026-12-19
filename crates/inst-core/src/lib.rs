@@ -4,7 +4,7 @@
 //! adapts a SIS (crates/sis) or an `.npk` into a [`Source`].
 //!
 //! The flow: [`recover`] once at NEOINST's start; then [`plan`] (VERIFY shows its problems), [`apply`] (INSTALL);
-//! [`read_record`] + the caller runs [`Record::runs`] + [`uninstall`] (UNINSTALL); [`list`] (LIST).
+//! [`read_record`] + the caller runs [`Record::runs`] + [`uninstall`] (UNINSTALL); [`list_text`] (LIST).
 #![no_std]
 extern crate alloc;
 
@@ -26,8 +26,8 @@ pub use approval::{
 };
 pub use fs::{Fs, MemFs};
 pub use npksrc::{NpkSource, SYSTEM_KEYS};
-pub use plan::{Copy, Plan, Problem, SystemUpdate, plan, plan_system};
-pub use record::{Record, list, read_record, sid_file, sid_present};
+pub use plan::{Copy, Plan, Problem, SystemUpdate, check_protocol, plan, plan_system};
+pub use record::{Record, list, list_text, read_record, sid_file, sid_present};
 pub use rom::{ROM_STUBS, RomStub, rom_stub, rom_stubs};
 pub use txn::{Recovery, apply, reconcile, recover, remove_update, uninstall};
 

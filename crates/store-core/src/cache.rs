@@ -11,6 +11,37 @@ pub const DIR: &str = "C:\\private\\e0009001\\";
 pub const INDEX: &str = "C:\\private\\e0009001\\index.json";
 /// The raw 64-byte Ed25519 signature (not base64).
 pub const SIG: &str = "C:\\private\\e0009001\\index.sig";
+/// Development updates' index (`channel=dev`) and its signature, kept apart so switching shows the right one offline.
+pub const INDEX_DEV: &str = "C:\\private\\e0009001\\index-dev.json";
+pub const SIG_DEV: &str = "C:\\private\\e0009001\\index-dev.sig";
+
+/// The cached index's files, `(index, signature)`, for Development updates on or off.
+pub fn paths(dev: bool) -> (&'static str, &'static str) {
+    if dev {
+        (INDEX_DEV, SIG_DEV)
+    } else {
+        (INDEX, SIG)
+    }
+}
+
+/// The phone API's query for the index and an app's page: `?channel=dev` with Development updates, and the shell's
+/// protocol (`MAJOR.MINOR`) when known, so the server leaves out releases this phone can't run.
+pub fn query(dev: bool, protocol: Option<(u8, u8)>) -> alloc::string::String {
+    let mut q = alloc::string::String::new();
+    if dev {
+        q += "channel=dev";
+    }
+    if let Some((major, minor)) = protocol {
+        if !q.is_empty() {
+            q.push('&');
+        }
+        q += &alloc::format!("protocol={major}.{minor}");
+    }
+    if !q.is_empty() {
+        q.insert(0, '?');
+    }
+    q
+}
 /// The store's approval records, one per package by its sha256 ([`approval_path`]).
 pub const APPROVALS: &str = "C:\\private\\e0009001\\approvals\\";
 
@@ -50,6 +81,16 @@ mod tests {
 
     const BODY: &[u8] = include_bytes!("../tests/data/index.json");
     const SIG_B64: &str = include_str!("../tests/data/index.sig.b64");
+
+    #[test]
+    fn channel_paths_and_query() {
+        assert_eq!(paths(false), (INDEX, SIG));
+        assert_eq!(paths(true), (INDEX_DEV, SIG_DEV));
+        assert_eq!(query(false, None), "");
+        assert_eq!(query(true, None), "?channel=dev");
+        assert_eq!(query(false, Some((1, 25))), "?protocol=1.25");
+        assert_eq!(query(true, Some((1, 25))), "?channel=dev&protocol=1.25");
+    }
 
     #[test]
     fn live_index_is_accepted_and_reloads() {

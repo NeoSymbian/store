@@ -125,13 +125,17 @@ pub fn item_installed(a: &Summary, icon: Option<Image>, update: bool) -> AppItem
     }
 }
 
-/// An installed package as Installed apps lists it: `1.3.0 · 1.6 MB · C:` or `1.2.0-beta · side-loaded`, a chevron.
-/// `a` is its catalogue entry, if it has one; else NEOINST's name stands.
+/// An installed package as Installed apps lists it: `1.3.0 · 1.6 MB · C:`, `1.2.0-beta · side-loaded`, or for a
+/// built-in app `0.2.412 · Built-in` (`· 1.2 MB · C:` with an update); a chevron. `a` is its catalogue entry, if it has
+/// one; else NEOINST's name stands.
 pub fn library_item(p: &Installed, a: Option<&Summary>, icon: Option<Image>) -> AppItem {
-    let line = if p.store {
+    let line = if p.system && !p.updated() {
+        format!("{} · Built-in", p.version)
+    } else if p.system || p.store {
         format!(
-            "{} · {} · {}:",
+            "{}{} · {} · {}:",
             p.version,
+            if p.system { " · Built-in" } else { "" },
             text::size(p.size),
             p.drive as char
         )
@@ -165,11 +169,16 @@ pub fn update_item(p: &Installed, a: &Summary, icon: Option<Image>) -> AppItem {
     }
 }
 
-/// Updates' "Installed" row: `1.3.0 · C:` (`· Classic apps` for a classic app), Open.
+/// Updates' "Installed" row: `1.3.0 · C:` (`· Classic apps` for a classic app, `0.2.412 · Built-in` for a built-in
+/// app's ROM copy), Open.
 pub fn current_item(p: &Installed, a: Option<&Summary>, icon: Option<Image>) -> AppItem {
     let mut it = library_item(p, a, icon);
     it.line = if it.classic {
         format!("{} · {}: · Classic apps", p.version, p.drive as char)
+    } else if p.system && !p.updated() {
+        format!("{} · Built-in", p.version)
+    } else if p.system {
+        format!("{} · Built-in · {}:", p.version, p.drive as char)
     } else {
         format!("{} · {}:", p.version, p.drive as char)
     }
@@ -231,13 +240,15 @@ pub fn app_info(
         String::new()
     };
     let installed_line = installed
-        .map(|p| {
-            format!(
-                "Installed on {}: · v{} · {}",
+        .map(|p| match (p.system, p.updated()) {
+            (true, false) => format!("Built-in · v{}", p.version),
+            (system, _) => format!(
+                "{} on {}: · v{} · {}",
+                if system { "Update" } else { "Installed" },
                 p.drive as char,
                 p.version,
                 text::size(p.size)
-            )
+            ),
         })
         .unwrap_or_default();
     AppInfo {
@@ -402,11 +413,31 @@ mod tests {
             drive: b'C',
             size: 1_600_000,
             store: true,
+            ..Installed::default()
         };
         assert_eq!(library_item(&p, Some(&a), None).line, "1.2.0 · 1.6 MB · C:");
         assert_eq!(update_item(&p, &a, None).line, "1.2.0 → 1.3.0 · 1.4 MB");
-        let side = Installed { store: false, ..p };
+        let side = Installed {
+            store: false,
+            ..p.clone()
+        };
         assert_eq!(library_item(&side, None, None).id, "uid:00000001");
+        // built-in apps: the ROM copy, and an update on C:
+        let rom = Installed {
+            drive: b'Z',
+            size: 0,
+            store: false,
+            system: true,
+            ..p.clone()
+        };
+        assert_eq!(library_item(&rom, None, None).line, "1.2.0 · Built-in");
+        assert_eq!(current_item(&rom, None, None).line, "1.2.0 · Built-in");
+        let upd = Installed { system: true, ..p };
+        assert_eq!(
+            library_item(&upd, None, None).line,
+            "1.2.0 · Built-in · 1.6 MB · C:"
+        );
+        assert_eq!(current_item(&upd, None, None).line, "1.2.0 · Built-in · C:");
         assert_eq!(language("01"), "English");
         assert_eq!(title_case("tools"), "Tools");
         assert!(argb_image(&[0; 8], 3).is_none());
