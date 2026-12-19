@@ -16,12 +16,14 @@ CREATE TABLE invite_codes (
 );
 CREATE INDEX invite_codes_app ON invite_codes (app_id);
 
--- A Dev release is visible to want_channel 'dev' unless its app belongs to a developer other than the system block's
--- holder (a third-party app: testers only), and to the testers of its app (want_tests) on any channel.
+-- A Dev release is visible to want_channel 'dev' unless its app's package UID lies in a third-party UID block (any
+-- uid_ranges row but the system block 0xE0000000-0xE0FFFFFF, whoever holds it): those are for the testers of the app
+-- (want_tests), who see them on any channel. Built-in apps (0xE0) and classic or imported apps (UIDs outside
+-- uid_ranges) stay visible on Dev.
 CREATE FUNCTION dev_visible(app text, want_channel text, want_tests text[]) RETURNS boolean LANGUAGE sql STABLE AS $$
 SELECT app = ANY (want_tests) OR (want_channel = 'dev' AND NOT EXISTS (
-    SELECT 1 FROM st2_app_owners o WHERE o.app_id = app AND o.github_id IS DISTINCT FROM
-        (SELECT u.github_id FROM uid_ranges u WHERE u.first_uid = 3758096384)))
+    SELECT 1 FROM apps a JOIN uid_ranges u ON a.package_uid BETWEEN u.first_uid AND u.last_uid
+    WHERE a.id = app AND u.first_uid <> 3758096384))
 $$;
 
 -- The same summaries as 011, with the testers' apps.

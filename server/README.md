@@ -336,7 +336,9 @@ invite codes (8 characters, `neostore://test/<code>`). Phones send them as
 their Dev releases on any channel. Unknown, expired and revoked codes are
 ignored. The index stays cached without them: a tester's index is the cached
 one with those apps' entries replaced, signed afresh. `channel=dev` alone
-still shows the Dev releases of the system developer's apps. Each request
+still shows Dev releases of apps outside the third-party UID blocks (built-in
+0xE0 apps, classic and imported apps); an app in any 0xE1 block, the system
+developer's included, needs a code. Each request
 counts one use of each valid code it carried.
 
 ## Console pages

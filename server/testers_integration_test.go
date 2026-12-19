@@ -129,6 +129,28 @@ func checkTesters(t *testing.T, ctx context.Context, repo *db.DB, sql *pgx.Conn,
 		t.Fatalf("ci-notes codes %+v", codes)
 	}
 
+	// The UID block decides, not the owner: the same app in the system block holder's own 0xE1 block still needs a code.
+	var system int64
+	check(t, sql.QueryRow(ctx, `SELECT github_id FROM uid_ranges WHERE first_uid = 3758096384`).Scan(&system))
+	move := func(to int64) {
+		t.Helper()
+		_, err := sql.Exec(ctx, `UPDATE uid_ranges SET github_id = $1 WHERE $2 BETWEEN first_uid AND last_uid`, to, int64(notesUID))
+		check(t, err)
+		_, err = sql.Exec(ctx, `UPDATE st2_app_owners SET github_id = $1 WHERE app_id = 'ci-notes'`, to)
+		check(t, err)
+	}
+	move(system)
+	if c := indexCode("?channel=dev", ""); c != 100 {
+		t.Fatalf("the system developer's 0xE1 app shows Dev code %d without a code", c)
+	}
+	if r := newestRelease("?channel=dev", ""); r.Code != 100 {
+		t.Fatalf("the system developer's 0xE1 app's detail shows release %d without a code", r.Code)
+	}
+	if c := indexCode("?channel=dev", notesCode.Code); c != 101 {
+		t.Fatalf("the system developer's 0xE1 app has code %d with its code", c)
+	}
+	move(developer)
+
 	// An expired code and a revoked one drop it.
 	_, err = sql.Exec(ctx, `UPDATE invite_codes SET expires_at = now() - interval '1 second' WHERE id = $1`, notesCode.ID)
 	check(t, err)
