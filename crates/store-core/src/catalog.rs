@@ -129,14 +129,35 @@ pub struct Installed {
     pub uid: u32,
     pub name: String,
     pub version: String,
+    /// `b'Z'` for a built-in app's ROM copy (no update installed).
     pub drive: u8,
     pub size: u64,
     /// Installed from the store (else side-loaded).
     pub store: bool,
+    /// The build code (`YYMMDDHHMM`) of an `.npk` or a ROM copy, if LIST gave one (inst-ipc 1.1).
+    pub code: Option<u64>,
+    /// A built-in app (NS18): Update and Remove updates, never Uninstall.
+    pub system: bool,
 }
 
-/// inst-ipc LIST's reply: `uid=… name=… version=… drive=… size=… source=…` per line. The name may hold spaces, so
-/// fields are split at the known ` key=` markers, in this order.
+impl Installed {
+    /// A built-in app with an update on C: (Remove updates applies).
+    pub fn updated(&self) -> bool {
+        self.system && self.drive != b'Z'
+    }
+
+    /// The index's `a` is newer: by code when both have one, else by version.
+    pub fn older_than(&self, a: &Summary) -> bool {
+        match self.code {
+            Some(code) if a.code != 0 => a.code > code,
+            _ => crate::version_cmp(&a.version, &self.version) == Ordering::Greater,
+        }
+    }
+}
+
+/// inst-ipc LIST's reply: `uid=… name=… version=… drive=… size=… source=…` per line, then `key=value` fields (1.1:
+/// `code`, `system`; others are skipped). The name may hold spaces, so the first fields are split at the known
+/// ` key=` markers, in this order.
 pub fn parse_list(text: &str) -> Vec<Installed> {
     const KEYS: [&str; 5] = [" name=", " version=", " drive=", " size=", " source="];
     text.lines()
@@ -149,15 +170,25 @@ pub fn parse_list(text: &str) -> Vec<Installed> {
                 parts[i] = &cur[..at];
                 cur = &cur[at + k.len()..];
             }
-            parts[5] = cur;
-            Some(Installed {
+            let mut more = cur.split(' ');
+            parts[5] = more.next()?;
+            let mut p = Installed {
                 uid: u32::from_str_radix(parts[0], 16).ok()?,
                 name: parts[1].into(),
                 version: parts[2].into(),
                 drive: *parts[3].as_bytes().first()?,
                 size: parts[4].parse().ok()?,
                 store: parts[5] == "store",
-            })
+                ..Installed::default()
+            };
+            for (k, v) in more.filter_map(|f| f.split_once('=')) {
+                match k {
+                    "code" => p.code = v.parse().ok(),
+                    "system" => p.system = v == "1",
+                    _ => {}
+                }
+            }
+            Some(p)
         })
         .collect()
 }
@@ -168,15 +199,14 @@ pub fn by_uid(index: &[Summary], uid: u32) -> Option<usize> {
     index.iter().position(|a| a.uid == Some(uid))
 }
 
-/// Updates: `(installed, index)` pairs where the index has a newer version of an installed package.
+/// Updates: `(installed, index)` pairs where the index has a newer build of an installed package ([`Installed::older_than`]).
 pub fn updates(installed: &[Installed], index: &[Summary]) -> Vec<(usize, usize)> {
     installed
         .iter()
         .enumerate()
         .filter_map(|(i, p)| {
             let j = by_uid(index, p.uid)?;
-            (crate::version_cmp(&index[j].version, &p.version) == Ordering::Greater)
-                .then_some((i, j))
+            p.older_than(&index[j]).then_some((i, j))
         })
         .collect()
 }
@@ -300,6 +330,7 @@ pub(crate) mod tests {
                 drive: b'C',
                 size: 1_390_632,
                 store: true,
+                ..Installed::default()
             }
         );
         assert!(!l[1].store);
@@ -311,5 +342,34 @@ pub(crate) mod tests {
         assert_eq!(updates(&l, &idx), [(0, 0)]);
         assert_eq!(by_uid(&idx, 0x1020_5F2A), Some(1));
         assert_eq!(by_uid(&idx, 7), None);
+    }
+
+    #[test]
+    fn system_apps_by_code() {
+        // inst-ipc 1.1: a ROM copy, a built-in app's update, an unknown field
+        let text = "uid=e0008001 name=clock version=0.2.412 drive=Z size=0 source=rom code=2612161530 system=1\n\
+                    uid=e0006001 name=Files version=0.3.9 drive=C size=2048 source=store code=2612180900 system=1 \
+                    later=x\n";
+        let l = parse_list(text);
+        assert_eq!(l.len(), 2);
+        assert_eq!(
+            (l[0].code, l[0].system, l[0].store),
+            (Some(2612161530), true, false)
+        );
+        assert!(!l[0].updated() && l[1].updated());
+        assert_eq!((l[1].code, l[1].size), (Some(2612180900), 2048));
+        let mut idx = sample();
+        idx[0].uid = Some(0xE000_8001);
+        idx[1].uid = Some(0xE000_6001);
+        // the same build is no update though its version is higher; a newer code is one though its version is lower
+        idx[0].version = "0.2.999".into();
+        idx[0].code = 2612161530;
+        idx[1].version = "0.3.1".into();
+        idx[1].code = 2612190000;
+        assert_eq!(updates(&l, &idx), [(1, 1)]);
+        // no code on one side: the versions decide
+        idx[1].code = 0;
+        idx[0].code = 0;
+        assert_eq!(updates(&l, &idx), [(0, 0)]);
     }
 }

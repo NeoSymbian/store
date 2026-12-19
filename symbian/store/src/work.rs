@@ -55,6 +55,8 @@ pub enum Job {
         flags: u32,
     },
     Uninstall(u32),
+    /// A built-in app's update removed (NS18): its ROM copy runs again.
+    RemoveUpdate(u32),
     List,
     /// A signed rating's JSON to `ORIGIN + path` (storeget-ipc 1.1 POST).
     Post {
@@ -209,6 +211,10 @@ impl Worker {
                 let r = s.inst().and_then(|c| c.uninstall(uid));
                 self.follow(s, r);
             }
+            Job::RemoveUpdate(uid) => {
+                let r = s.inst().and_then(|c| c.remove_update(uid));
+                self.follow(s, r);
+            }
             Job::List => {
                 let r = s.inst().and_then(Client::list);
                 s.check(&r);
@@ -271,7 +277,7 @@ fn failed(job: Job, e: i32) -> Done {
         Job::Get { tag, .. } => Done::Got(tag, Err(e)),
         Job::Download { sha256 } => Done::Downloaded(sha256, Err(e)),
         Job::Verify(_) => Done::Verified(Err(e)),
-        Job::Install { .. } | Job::Uninstall(_) => Done::Watched(Err(e)),
+        Job::Install { .. } | Job::Uninstall(_) | Job::RemoveUpdate(_) => Done::Watched(Err(e)),
         Job::List => Done::Listed(Err(e)),
         Job::Post { .. } => Done::Posted(Err(e)),
     }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The inst-ipc 1.0 client ([`inst_ipc`]): NEOSTORE, Files, Settings and INSTCLI reach NEOINST.EXE through it. It
+//! The inst-ipc 1.1 client ([`inst_ipc`]): NEOSTORE, Files, Settings and INSTCLI reach NEOINST.EXE through it. It
 //! talks only to the server whose secure ID is NEOINST's, and starts NEOINST when it isn't running.
 #![no_std]
 extern crate alloc;

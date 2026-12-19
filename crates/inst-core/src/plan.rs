@@ -103,6 +103,16 @@ pub enum Problem {
     Protocol(String),
 }
 
+/// `[requires] protocol` (`MAJOR.MINOR`, a further `.patch` ignored) against the shell's: `Problem::Protocol` when it
+/// needs a newer one, or can't be read.
+pub fn check_protocol(want: &str, shell: (u8, u8)) -> Option<Problem> {
+    let mut v = want.split('.').map(str::parse::<u8>);
+    match (v.next(), v.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) if (major, minor) <= shell => None,
+        _ => Some(Problem::Protocol(want.into())),
+    }
+}
+
 /// What NEOINST knows of an `.npk` beyond [`Meta`] (NS18): its build code, and whether its developer key (the
 /// `META/SIGNATURE` key) is one of the system keys built into NEOINST.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -422,6 +432,21 @@ pub(crate) mod tests {
     use super::*;
     use crate::{Item, Kind};
     use alloc::vec;
+
+    #[test]
+    fn protocol() {
+        let shell = (1, 25);
+        for ok in ["1.25", "1.24", "0.99", "1.25.7"] {
+            assert_eq!(check_protocol(ok, shell), None, "{ok}");
+        }
+        for bad in ["1.26", "2.0", "2.1", "1", "", "x.1", "1.x", "1.256"] {
+            assert_eq!(
+                check_protocol(bad, shell),
+                Some(Problem::Protocol(bad.into())),
+                "{bad}"
+            );
+        }
+    }
 
     #[test]
     fn targets() {

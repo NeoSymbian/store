@@ -7,7 +7,8 @@
 //! - Installs: a store download (STOREGET DOWNLOAD/WATCH, the approval sidecar written first) or a package from
 //!   Files (OPEN page INSTALL with its path, or Install from file through Files' PICK) go through NEOINST's VERIFY,
 //!   the sheets [`store_core::flow::Flow`] asks for, INSTALL and WATCH. Progress shows in the button and the shade.
-//! - Installed apps, Updates (LIST × the index), Uninstall, Settings.
+//! - Installed apps, Updates (LIST × the index), Uninstall, Settings. Built-in apps (NS18, ST15) are listed from their
+//!   ROM stubs: Update and Remove updates, never Uninstall; Development updates asks for the Dev channel.
 //!
 //! The UI's callbacks only queue an [`Act`]; the loop runs them, and polls the two workers ([`work`]) while they
 //! are busy, since STOREGET's and NEOINST's clients block.
@@ -149,7 +150,8 @@ enum Target {
 enum Asked {
     Nothing,
     Pick,
-    Uninstall(u32, String),
+    /// Uninstall, or (true) a built-in app's Remove updates: its UID and name.
+    Uninstall(u32, String, bool),
     Failed,
     About,
     ResetKey,
@@ -200,7 +202,10 @@ struct State {
     /// Update all's apps still to go.
     queue: VecDeque<String>,
     failed: Option<Again>,
-    uninstalling: Option<String>,
+    /// The app being uninstalled, and whether it is Remove updates.
+    uninstalling: Option<(String, bool)>,
+    /// The shell's protocol, `MAJOR.MINOR`, sent with the index and app pages (NS18 compatibility).
+    protocol: Option<(u8, u8)>,
     /// The last percent posted to the shade.
     noted: Option<u8>,
     /// What the toast's Open opens.
@@ -231,10 +236,7 @@ fn run() -> Result<(), i32> {
     let settings = read(&fs, settings::PATH)
         .map(|b| Settings::parse(&String::from_utf8_lossy(&b)))
         .unwrap_or_default();
-    let index = match (read(&fs, cache::INDEX), read(&fs, cache::SIG)) {
-        (Some(body), Some(sig)) => cache::load(&body, &sig).unwrap_or_default(),
-        _ => Vec::new(),
-    };
+    let index = cached_index(&fs, settings.dev);
     let mut st = State {
         fs,
         fetch: Worker::new()?,
@@ -262,6 +264,7 @@ fn run() -> Result<(), i32> {
         queue: VecDeque::new(),
         failed: None,
         uninstalling: None,
+        protocol: app.shell_version().map(|v| (v.major, v.minor)),
         noted: None,
         opened: None,
         asked: Asked::Nothing,
@@ -275,6 +278,7 @@ fn run() -> Result<(), i32> {
     s.set_auto_update(st.settings.auto_update);
     s.set_mobile_data(st.settings.mobile_data);
     s.set_show_classic(st.settings.show_classic);
+    s.set_dev_updates(st.settings.dev);
     s.set_drive_text(drive_text(st.settings.drive).into());
     s.set_discover_state(if st.index.is_empty() { 1 } else { 0 });
     refresh(&mut st);
@@ -552,7 +556,7 @@ fn act(app: &App, ui: &StoreApp, st: &mut State, a: Act) {
             let Some(a) = find(st, &id) else { return };
             let installed = a.uid.and_then(|u| st.installed.iter().find(|p| p.uid == u));
             match installed {
-                Some(p) if store_core::version_cmp(&a.version, &p.version).is_le() => {
+                Some(p) if !p.older_than(a) => {
                     if let Some(t) = target(Some(a)) {
                         open_target(app, &t);
                     }
@@ -618,14 +622,32 @@ fn act(app: &App, ui: &StoreApp, st: &mut State, a: Act) {
                 Some(AppRef::Uid(u)) => Some(u),
                 _ => None,
             });
-            if let Some(uid) = uid {
+            // a built-in app: only its update goes (the ROM copy can't), never Uninstall
+            let system = installed_of(st, a).map(|p| (p.system, p.updated()));
+            if let Some(uid) = uid
+                && system != Some((true, false))
+            {
                 let name = a.name.clone();
+                let update = system.is_some_and(|(s, _)| s);
+                let (text, button) = if update {
+                    (
+                        format!(
+                            "Remove updates?\n{name} goes back to the version that came with the phone. Its data stays."
+                        ),
+                        "Remove updates",
+                    )
+                } else {
+                    (
+                        format!("Uninstall {name}?\nIts data on the phone is deleted too."),
+                        "Uninstall",
+                    )
+                };
                 let _ = app.query(&Query {
-                    text: format!("Uninstall {name}?\nIts data on the phone is deleted too."),
-                    buttons: vec!["Uninstall".into(), "Cancel".into()],
+                    text,
+                    buttons: vec![button.into(), "Cancel".into()],
                     destructive: true,
                 });
-                st.asked = Asked::Uninstall(uid, name);
+                st.asked = Asked::Uninstall(uid, name, update);
             }
         }
         Act::Retry => retry(app, ui, st),
@@ -678,6 +700,12 @@ fn act(app: &App, ui: &StoreApp, st: &mut State, a: Act) {
             st.settings.auto_update = s.get_auto_update();
             st.settings.mobile_data = s.get_mobile_data();
             st.settings.show_classic = s.get_show_classic();
+            if st.settings.dev != s.get_dev_updates() {
+                // the other channel's index: its cached copy now, the server's next
+                st.settings.dev = s.get_dev_updates();
+                st.index = cached_index(&st.fs, st.settings.dev);
+                refresh(st);
+            }
             save(st);
             refill(ui, st);
         }
@@ -728,9 +756,13 @@ fn opened(app: &App, ui: &StoreApp, st: &mut State, p: u16) {
 
 fn answer(app: &App, ui: &StoreApp, st: &mut State, i: u16) {
     match core::mem::replace(&mut st.asked, Asked::Nothing) {
-        Asked::Uninstall(uid, name) if i == 0 => {
-            st.uninstalling = Some(name);
-            st.inst.post(Job::Uninstall(uid));
+        Asked::Uninstall(uid, name, update) if i == 0 => {
+            st.uninstalling = Some((name, update));
+            st.inst.post(if update {
+                Job::RemoveUpdate(uid)
+            } else {
+                Job::Uninstall(uid)
+            });
             ui.global::<Store>().set_action(action::INSTALLING);
         }
         Asked::Failed if i == 0 => retry(app, ui, st),
@@ -742,7 +774,7 @@ fn answer(app: &App, ui: &StoreApp, st: &mut State, i: u16) {
 /// The index, the banners and LIST, fetched again.
 fn refresh(st: &mut State) {
     st.fetch.post(Job::Get {
-        path: "v1/index".into(),
+        path: format!("v1/index{}", query(st)),
         tag: Tag::Index,
     });
     st.fetch.post(Job::Get {
@@ -812,12 +844,15 @@ fn poll(app: &App, ui: &StoreApp, st: &mut State) {
                 show_flow(app, ui, st);
             }
             Done::Watched(r) => {
-                if let Some(name) = st.uninstalling.clone() {
+                if let Some((name, update)) = st.uninstalling.clone() {
                     let end =
                         r.is_err() || r.is_ok_and(|v| (v >> 8) as u8 == inst_ipc::phase::DONE);
                     if end {
                         st.uninstalling = None;
                         match r {
+                            Ok(_) if update => {
+                                note(app, &format!("{name} is back to its built-in version"), "")
+                            }
                             Ok(_) => note(app, &format!("{name} uninstalled"), ""),
                             Err(e) => note(app, &text::error(e), ""),
                         }
@@ -862,8 +897,9 @@ fn got(app: &App, ui: &StoreApp, st: &mut State, tag: Tag, r: Result<Got, i32>) 
         (Tag::Reviews(path), r) => rate::got(ui, st, path, r),
         (Tag::Index, Ok(g)) => match cache::accept(&g.body, &g.sig) {
             Some((apps, sig)) => {
-                let _ = write(&st.fs, cache::INDEX, &g.body);
-                let _ = write(&st.fs, cache::SIG, &sig);
+                let (index, sig_path) = cache::paths(st.settings.dev);
+                let _ = write(&st.fs, index, &g.body);
+                let _ = write(&st.fs, sig_path, &sig);
                 st.index = apps;
                 s.set_discover_state(0);
                 return true;
@@ -1204,7 +1240,7 @@ fn open_app(ui: &StoreApp, st: &mut State, id: &str) -> bool {
     st.shots.clear();
     if in_index {
         st.fetch.post(Job::Get {
-            path: format!("v1/apps/{}", a.id),
+            path: format!("v1/apps/{}{}", a.id, query(st)),
             tag: Tag::Detail(a.id.clone()),
         });
     }
@@ -1310,14 +1346,18 @@ fn fill_action(ui: &StoreApp, st: &State) {
             (action::INSTALLING, 0.0)
         }
         _ => match installed_of(st, a) {
-            Some(p) if store_core::version_cmp(&a.version, &p.version).is_gt() => {
-                (action::UPDATE, 0.0)
-            }
+            Some(p) if p.older_than(a) => (action::UPDATE, 0.0),
             Some(_) => (action::INSTALLED, 0.0),
             None => (action::INSTALL, 0.0),
         },
     };
     s.set_action(act);
+    // Uninstall; a built-in app's Remove updates (an update on C:), or nothing (its ROM copy)
+    s.set_remove(match installed_of(st, a) {
+        Some(p) if p.system && p.updated() => 1,
+        Some(p) if p.system => 2,
+        _ => 0,
+    });
     s.set_progress(progress);
     s.set_can_open(target(Some(a)).is_some());
     rate::fill(ui, st);
@@ -1370,7 +1410,7 @@ fn start(app: &App, ui: &StoreApp, st: &mut State, id: &str) {
     } else {
         st.want = Some(id.into());
         st.fetch.post(Job::Get {
-            path: format!("v1/apps/{id}"),
+            path: format!("v1/apps/{id}{}", query(st)),
             tag: Tag::Detail(id.into()),
         });
     }
@@ -1388,7 +1428,10 @@ fn begin(app: &App, ui: &StoreApp, st: &mut State, d: &Detail) {
             dprintln!("store: no approval record ({})", e);
         }
     }
-    st.flow = Some(Flow::download(String::new(), st.settings.drive));
+    // a built-in app's update goes on C: only (NS18)
+    let system = installed_of(st, &d.app).is_some_and(|p| p.system);
+    let drive = if system { b'C' } else { st.settings.drive };
+    st.flow = Some(Flow::download(String::new(), drive));
     st.flow_id = d.app.id.clone();
     st.flow_sha = r.sha256.clone();
     st.flow_name = d.app.name.clone();
@@ -1664,6 +1707,20 @@ fn drive_text(d: u8) -> &'static str {
         "E: Mass memory"
     } else {
         "C: Phone memory"
+    }
+}
+
+/// The phone API's query for the index and app pages: the channel and the shell's protocol.
+fn query(st: &State) -> String {
+    cache::query(st.settings.dev, st.protocol)
+}
+
+/// The cached index of the channel (Development updates on or off), if its signature still holds.
+fn cached_index(fs: &Fs, dev: bool) -> Vec<Summary> {
+    let (index, sig) = cache::paths(dev);
+    match (read(fs, index), read(fs, sig)) {
+        (Some(body), Some(sig)) => cache::load(&body, &sig).unwrap_or_default(),
+        _ => Vec::new(),
     }
 }
 

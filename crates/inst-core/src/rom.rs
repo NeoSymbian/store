@@ -97,13 +97,12 @@ impl RomStub {
         self.files.iter().any(|f| f.eq_ignore_ascii_case(name))
     }
 
-    /// inst-ipc LIST's line for the ROM copy of a system package with no update installed (NEOSTORE's
-    /// `parse_list` reads `source` to the end of the line: no field may follow it).
+    /// inst-ipc LIST's line for the ROM copy of a system package with no update installed.
     pub fn list_line(&self) -> String {
         let (ma, mi, b) = self.version;
         format!(
-            "uid={:08x} name={} version={ma}.{mi}.{b} drive=Z size=0 source=rom",
-            self.uid, self.key
+            "uid={:08x} name={} version={ma}.{mi}.{b} drive=Z size=0 source=rom code={} system=1",
+            self.uid, self.key, self.code
         )
     }
 }
@@ -235,7 +234,7 @@ mod tests {
         assert!(s.has("neoclock.exe") && !s.has("NEOCAL.EXE"));
         assert_eq!(
             s.list_line(),
-            "uid=e0008001 name=clock version=0.2.412 drive=Z size=0 source=rom"
+            "uid=e0008001 name=clock version=0.2.412 drive=Z size=0 source=rom code=2612161530 system=1"
         );
         for bad in [
             "format = 2\n",
@@ -252,6 +251,8 @@ mod tests {
     #[test]
     fn a_system_update_replaces_the_rom_copy() {
         let mut fs = rom();
+        let stub = "uid=e0008001 name=clock version=0.2.412 drive=Z size=0 source=rom code=2612161530 system=1\n";
+        assert_eq!(crate::list_text(&mut fs).unwrap(), stub);
         let mut p = update(RUD | WUD, None);
         let pl = plan_system(
             &mut p,
@@ -268,6 +269,14 @@ mod tests {
         let rec = apply(&pl, &mut p, &mut fs, &mut |_, _| {}).unwrap();
         assert_eq!(read_record(&mut fs, UID).unwrap().code, NEW.code);
         assert!(fs.exists("C:\\sys\\bin\\NEOCLOCK.EXE") && rec.store);
+        // LIST shows the update in place of the stub
+        let line = crate::list_text(&mut fs).unwrap();
+        assert!(
+            line.starts_with("uid=e0008001 ")
+                && line.ends_with(" drive=C size=156 source=store code=2612170900 system=1\n")
+                && line.lines().count() == 1,
+            "{line}"
+        );
         // the same build again is not newer than what is installed
         let pl = plan_system(
             &mut p,

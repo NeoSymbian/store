@@ -41,6 +41,8 @@ pub struct Summary {
     pub key: Option<String>,
     /// The developer's name: only `/v1/apps/{id}` carries it (the index doesn't); `""` until known.
     pub developer: String,
+    /// The release's channel, `stable` or `dev` (NS18; `stable` when the server doesn't say).
+    pub channel: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -145,6 +147,7 @@ impl Summary {
                 .get("developer")
                 .map(|d| d.text("name"))
                 .unwrap_or_default(),
+            channel: opt(v, "channel").unwrap_or_else(|| "stable".into()),
         })
     }
 
@@ -313,6 +316,10 @@ mod tests {
         );
         assert_eq!(a.icon, None);
         assert_eq!(a.format, "sis");
+        // an index without `channel` is Stable's
+        assert_eq!(a.channel, "stable");
+        let dev = parse_index(br#"[{"id":"files","channel":"dev"}]"#).unwrap();
+        assert_eq!(dev[0].channel, "dev");
     }
 
     #[test]
